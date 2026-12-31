@@ -21,9 +21,9 @@ FAILED=0
 wait $TESTS || FAILED=1
 wait $FLOWS || FAILED=1
 wait $PHONE || FAILED=1
-grep -E "error:|✘|✔" "$LOG/tests"
+grep -E "error:|✘|✔|skipped" "$LOG/tests"
 for PART in flows phone; do
-  grep -E "error:|^ok|^FAIL" "$LOG/$PART"
+  grep -E "error:|^ok|^skip|^FAIL" "$LOG/$PART"
   grep -q "^FAIL" "$LOG/$PART" && FAILED=1
   grep -q "reached the end" "$LOG/$PART" || FAILED=1
 done

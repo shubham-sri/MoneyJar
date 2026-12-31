@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Testing
 @testable import MoneyJarCore
 
@@ -75,8 +76,9 @@ private func sample() -> AppData {
     #expect(mode == 0o600)
 }
 
-@Test func touchIDEnrolment() throws {
-    guard SecureEnclave.isAvailable else { return }
+// Virtual Macs, such as GitHub's, have no fingerprint to enrol.
+@Test(.enabled(if: SecureEnclave.isAvailable && LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)))
+func touchIDEnrolment() throws {
     let url = tempVault()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     let session = try VaultSession.create(at: url, pin: "482913", contents: .init())

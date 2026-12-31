@@ -4,7 +4,7 @@ A Mac app for savings jars, income, household expenses and EMIs, with analytics 
 
 ## Install
 
-Download `MoneyJar.dmg` from the [latest release](https://github.com/shubham-sri/MoneyJar/releases/latest), open it and drag MoneyJar into Applications. It needs macOS 14 or later on Apple silicon. To build `dist/MoneyJar.dmg` yourself, run `./scripts/package.sh` (needs only Apple's free Command Line Tools).
+Download `MoneyJar.dmg` from the [1.4.0 release](https://github.com/shubham-sri/MoneyJar/releases/tag/v1.4.0), open it and drag MoneyJar into Applications. It needs macOS 14 or later on Apple silicon. To build `dist/MoneyJar.dmg` yourself, run `./scripts/package.sh` (needs only Apple's free Command Line Tools).
 
 The app is signed locally, not notarised by Apple. If you copy the DMG to another Mac, macOS will block the first launch; allow it in System Settings, Privacy & Security.
 
@@ -52,4 +52,4 @@ Three days before an unpaid EMI is due, at 9 in the morning, macOS shows a remin
 
 Run `./scripts/check.sh` for the unit tests and the flow checks of both apps. The iPhone app's code is in `Sources/MoneyJarPhone`; the checks run it on the Mac, so they don't cover the camera, Face ID or anything else only an iPhone has. Add a folder path to also keep a picture of every screen.
 
-To release, push a version tag, for example `git tag v1.5.0 && git push origin v1.5.0`. GitHub Actions runs the checks, builds the Mac DMG and an unsigned iPhone `.ipa` with that version, and publishes both as a release. To build without publishing, run the Release workflow from the Actions tab.
+To release, push a version tag, for example `git tag v1.5.0 && git push origin v1.5.0`. GitHub Actions runs the checks, builds an unsigned iPhone `.ipa` with that version, and publishes it as a release. The Mac DMG isn't built there; use `./scripts/package.sh`. To build without publishing, run the Release workflow from the Actions tab.

@@ -22,8 +22,12 @@ enum Snapshots {
         check(store.phase == .unlocked, "setup unlocks")
         await shoot(MainView(), "overview-empty", store, out)
 
-        store.setTouchID(true)
-        check(store.touchIDEnabled && store.canUnlockWithTouchID, "Touch ID enrolment (this Mac has a sensor)")
+        if AppStore.touchIDAvailable {
+            store.setTouchID(true)
+            check(store.touchIDEnabled && store.canUnlockWithTouchID, "Touch ID enrolment (this Mac has a sensor)")
+        } else {
+            print("skip Touch ID enrolment (not available on this Mac)")
+        }
         store.update(fill)
         store.lock()
         check(store.phase == .locked && store.data.jars.isEmpty, "lock clears data from memory")

@@ -1,0 +1,70 @@
+# Push a tag such as v1.5.0 to check, build and publish both apps with that version.
+# Running it by hand from the Actions tab builds them without publishing.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/check.sh
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { name: Mac, script: package.sh, file: MoneyJar.dmg }
+          - { name: iPhone, script: package-ios.sh, file: MoneyJar-iPhone-unsigned.ipa }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Take the version from the tag
+        if: github.ref_type == 'tag'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::Tag must look like v1.5.0"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: ./scripts/${{ matrix.script }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.file }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        run: |
+          cat > notes.md <<'NOTES'
+          **Mac:** download `MoneyJar.dmg`, open it and drag MoneyJar into Applications. Needs macOS 14 or later on Apple silicon. The app isn't notarised by Apple, so allow the first launch in System Settings, Privacy & Security.
+
+          **iPhone:** `MoneyJar-iPhone-unsigned.ipa` needs iOS 17 or later and can't be installed as it is. Sign it with your own Apple Account in a sideloading tool, or build the app with Xcode as the README describes.
+          NOTES
+          # Running the job again replaces the files of a release that exists.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "MoneyJar ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes
+          fi

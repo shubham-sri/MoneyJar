@@ -2,7 +2,7 @@
 # Builds dist/MoneyJar.dmg. Needs only Apple's free Command Line Tools.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="1.4.0"
+VERSION="${VERSION:-1.4.0}"
 BUILD=".build/package"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

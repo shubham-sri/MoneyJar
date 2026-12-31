@@ -51,3 +51,5 @@ Three days before an unpaid EMI is due, at 9 in the morning, macOS shows a remin
 ## Development
 
 Run `./scripts/check.sh` for the unit tests and the flow checks of both apps. The iPhone app's code is in `Sources/MoneyJarPhone`; the checks run it on the Mac, so they don't cover the camera, Face ID or anything else only an iPhone has. Add a folder path to also keep a picture of every screen.
+
+To release, push a version tag, for example `git tag v1.5.0 && git push origin v1.5.0`. GitHub Actions runs the checks, builds the Mac DMG and an unsigned iPhone `.ipa` with that version, and publishes both as a release. To build without publishing, run the Release workflow from the Actions tab.

@@ -10,13 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - run: ./scripts/check.sh
-
+  # One job for the checks and the build: GitHub can take long to hand out Mac runners, so ask for only one.
   iphone:
     name: iPhone
     runs-on: macos-26
@@ -29,6 +23,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::Tag must look like v1.5.0"; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: ./scripts/check.sh
       - run: ./scripts/package-ios.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -38,7 +33,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [check, iphone]
+    needs: iphone
     runs-on: ubuntu-latest
     permissions:
       contents: write

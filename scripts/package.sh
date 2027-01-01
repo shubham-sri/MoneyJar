@@ -5,12 +5,16 @@ cd "$(dirname "$0")/.."
 VERSION="${VERSION:-1.4.0}"
 BUILD=".build/package"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+DISK=""
+trap '[ -n "$DISK" ] && hdiutil detach -quiet -force "$DISK"; rm -rf "$WORK"' EXIT
 
 swift scripts/make-icon.swift "$WORK/AppIcon.iconset" &
 ICON=$!
+swift scripts/make-installer-background.swift "$WORK/background.tiff" &
+BACKGROUND=$!
 swift build -c release --product MoneyJar --scratch-path "$BUILD"
 wait "$ICON"
+wait "$BACKGROUND"
 
 APP="$WORK/dmg/MoneyJar.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
@@ -44,5 +48,19 @@ codesign --verify --strict "$APP"
 ln -s /Applications "$WORK/dmg/Applications"
 # No loose app is left in dist: macOS would list it as a second MoneyJar.
 rm -rf dist/MoneyJar.app dist/MoneyJar.dmg
-hdiutil create -quiet -volname MoneyJar -srcfolder "$WORK/dmg" -format UDZO dist/MoneyJar.dmg
+mkdir "$WORK/dmg/.background"
+cp "$WORK/background.tiff" "$WORK/dmg/.background/background.tiff"
+# The window's size, icon places and background. Made by scripts/make-installer-layout.py, which is only needed to change them.
+cp scripts/installer.DS_Store "$WORK/dmg/.DS_Store"
+hdiutil create -quiet -volname MoneyJar -srcfolder "$WORK/dmg" -fs HFS+ -format UDRW "$WORK/window.dmg"
+# hdiutil leaves the disk's own icon out, so it's added to the finished disk.
+DISK="$WORK/disk"
+mkdir "$DISK"
+hdiutil attach -quiet -readwrite -noverify -nobrowse -mountpoint "$DISK" "$WORK/window.dmg"
+cp "$APP/Contents/Resources/AppIcon.icns" "$DISK/.VolumeIcon.icns"
+SetFile -a C "$DISK"
+rm -rf "$DISK/.fseventsd" "$DISK/.Trashes"
+hdiutil detach -quiet "$DISK" || { sleep 3; hdiutil detach -quiet "$DISK"; }
+DISK=""
+hdiutil convert -quiet "$WORK/window.dmg" -format UDZO -o dist/MoneyJar.dmg
 echo "Built dist/MoneyJar.dmg"

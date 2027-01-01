@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sidebar">#0B211D</color>
+    <style name="MoneyJar" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sidebar</item>
+    </style>
+</resources>

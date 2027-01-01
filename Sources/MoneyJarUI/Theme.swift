@@ -152,6 +152,58 @@ public struct JarPicture: View {
     }
 }
 
+/// A Mac and a phone with the same jar in both. The dots between them become a line once they're connected.
+public struct ConnectPicture: View {
+    let connected: Bool
+    public init(connected: Bool = false) { self.connected = connected }
+
+    public var body: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(spacing: 0) {
+                JarPicture(level: 0.55, color: Theme.marigold).frame(height: 48)
+                    .frame(width: 124, height: 78).background(Theme.card, in: screen).overlay { screen.strokeBorder(Theme.accent, lineWidth: 2.5) }
+                Capsule().fill(Theme.accent).frame(width: 150, height: 6)
+            }
+            Group {
+                if connected {
+                    Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 28, height: 28).background(Theme.accentFill, in: Circle())
+                        .background { Capsule().fill(Theme.accentFill).frame(width: 52, height: 2.5) }
+                } else {
+                    HStack(spacing: 6) { ForEach(0..<4, id: \.self) { _ in Circle().fill(Theme.accent).frame(width: 5, height: 5) } }
+                }
+            }
+            .frame(width: 52, height: 84)
+            JarPicture(level: 0.55, color: Theme.marigold).frame(height: 36)
+                .frame(width: 48, height: 88).background(Theme.card, in: phone).overlay { phone.strokeBorder(Theme.accent, lineWidth: 2.5) }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var screen: UnevenRoundedRectangle { .init(topLeadingRadius: 9, bottomLeadingRadius: 2, bottomTrailingRadius: 2, topTrailingRadius: 9) }
+    private var phone: RoundedRectangle { .init(cornerRadius: 11) }
+}
+
+/// One step of a few that are done in order.
+public struct StepRow<Content: View>: View {
+    let number: Int
+    let content: Content
+    public init(_ number: Int, @ViewBuilder content: () -> Content) { self.number = number; self.content = content() }
+
+    public var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(number)").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.accent)
+                .frame(width: 24, height: 24).background(Theme.accent.opacity(0.13), in: Circle())
+            VStack(alignment: .leading, spacing: 8) { content }.fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+public extension StepRow where Content == Text {
+    init(_ number: Int, _ text: String) { self.init(number) { Text(text) } }
+}
+
 public extension Accounted {
     /// "counts in February", for a transaction that counts in another month than its date.
     var countsIn: String? { accountingShift == 0 ? nil : "counts in \(accountingMonth().formatted(.dateTime.month(.wide)))" }

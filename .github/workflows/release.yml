@@ -1,5 +1,6 @@
-# Push a tag such as v1.5.0 to check, build and publish the iPhone app with that version.
+# Push a tag such as v1.5.0 to check, build and publish the Android app with that version.
 # Running it by hand from the Actions tab builds it without publishing.
+# The iPhone and Mac apps aren't built here; use scripts/package-ios.sh and scripts/package.sh.
 name: Release
 on:
   push:
@@ -10,10 +11,9 @@ permissions:
   contents: read
 
 jobs:
-  # One job for the checks and the build: GitHub can take long to hand out Mac runners, so ask for only one.
-  iphone:
-    name: iPhone
-    runs-on: macos-26
+  android:
+    name: Android
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -23,17 +23,40 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::Tag must look like v1.5.0"; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-      - run: ./scripts/check.sh
-      - run: ./scripts/package-ios.sh
+      # Android refuses an update signed with another key, and each runner would make its own, so a release needs the saved one.
+      - name: Get the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            mkdir -p "$RUNNER_TEMP/android"
+            printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android/debug.keystore"
+            echo "ANDROID_USER_HOME=$RUNNER_TEMP/android" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::Add the ANDROID_KEYSTORE secret first; the README says how"; exit 1
+          else
+            echo "::warning::No ANDROID_KEYSTORE secret, so this APK can't update an installed app"
+          fi
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 27
+      - name: Install the Android SDK parts
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0"
+      - run: ./scripts/check-android.sh
+      - run: ./scripts/package-android.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: iPhone
-          path: dist/MoneyJar-iPhone-unsigned.ipa
+          name: Android
+          path: dist/MoneyJar-Android.apk
           if-no-files-found: error
 
   release:
     if: github.ref_type == 'tag'
-    needs: iphone
+    needs: android
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -48,9 +71,9 @@ jobs:
       - name: Publish
         run: |
           cat > notes.md <<'NOTES'
-          **iPhone:** `MoneyJar-iPhone-unsigned.ipa` needs iOS 17 or later and can't be installed as it is. Sign it with your own Apple Account in a sideloading tool, or build the app with Xcode as the README describes.
+          **Android:** `MoneyJar-Android.apk` needs Android 10 or later. Open it on the phone and allow installing from that app.
 
-          This release has no Mac download; the README links to it.
+          This release has no Mac or iPhone download; the README says how to get those.
           NOTES
           # Running the job again replaces the files of a release that exists.
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then

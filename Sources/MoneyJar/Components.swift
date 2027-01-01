@@ -360,18 +360,20 @@ struct Footnote: View {
 }
 
 struct SheetButtons: View {
-    let confirm: String
+    /// Nil when there's nothing to confirm, only to cancel.
+    let confirm: String?
     var disabled = false
     var delete: (() -> Void)?
-    let cancel: () -> Void
+    /// Nil when it's too late to cancel.
+    let cancel: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
             if let delete { Button("Delete", action: delete).buttonStyle(.danger) }
             Spacer()
-            Button("Cancel", role: .cancel, action: cancel).buttonStyle(.secondary).keyboardShortcut(.cancelAction)
-            Button(confirm, action: action).buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(disabled)
+            if let cancel { Button("Cancel", role: .cancel, action: cancel).buttonStyle(.secondary).keyboardShortcut(.cancelAction) }
+            if let confirm { Button(confirm, action: action).buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(disabled) }
         }
         .padding(18)
         .background(Theme.card)

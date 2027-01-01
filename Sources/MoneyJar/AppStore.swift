@@ -22,7 +22,7 @@ final class AppStore: VaultStore {
 
     enum Section: String, CaseIterable, Identifiable {
         case overview = "Overview", transactions = "Transactions", jars = "Jars", emis = "EMIs", recurring = "Recurring", analytics = "Analytics"
-        case accounts = "Accounts", sync = "iPhone", backup = "Backup", settings = "Settings"
+        case accounts = "Accounts", sync = "Phone", backup = "Backup", settings = "Settings"
         var id: String { rawValue }
         var symbol: String {
             switch self {

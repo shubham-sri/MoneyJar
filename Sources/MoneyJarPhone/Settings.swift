@@ -21,7 +21,7 @@ struct SettingsScreen: View {
                         Button("Connect to your Mac") { connecting = true }
                     }
                 } header: { Text("Sync") } footer: {
-                    Text(store.mac == nil ? "On your Mac, open MoneyJar and choose iPhone in the sidebar to get a QR code."
+                    Text(store.mac == nil ? "On your Mac, open MoneyJar and choose Phone in the sidebar to get a QR code."
                          : "Syncs while MoneyJar is open and unlocked on both, on the same Wi-Fi. If the same record was changed on both, the later change is kept.")
                     + Text(!store.hiddenEMIs.isEmpty ? " \(store.hiddenEMIs.all ? "EMIs" : "Some EMIs") are hidden on this iPhone, as chosen on your Mac. Totals still count their payments." : "")
                 }

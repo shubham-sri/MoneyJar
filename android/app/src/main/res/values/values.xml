@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="add_expense">Add expense</string>
+    <string name="add_income">Add income</string>
+    <color name="sidebar">#0E3B34</color>
+    <color name="icon_background">#0D5E52</color>
+    <style name="MoneyJar" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/sidebar</item>
+    </style>
+</resources>

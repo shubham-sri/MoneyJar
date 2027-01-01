@@ -23,8 +23,8 @@ struct JarsView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 20) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(Money.format(saved)).font(.title2.weight(.semibold)).monospacedDigit()
-                            Text("saved of \(Money.format(goal))").foregroundStyle(.secondary).monospacedDigit()
+                            AmountText(Money.format(saved)).font(.title2.weight(.semibold)).monospacedDigit()
+                            AmountText("saved of \(Money.format(goal))").foregroundStyle(.secondary).monospacedDigit()
                         }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 16) {
                             ForEach(store.data.jars) { jar in JarCard(jar: jar) { paying = jar } }
@@ -50,8 +50,9 @@ struct MonthlyStatus: View {
             if done >= monthly {
                 Label("This month is done", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.accent)
             } else {
-                Label(done == 0 ? "\(Money.format(monthly)) due this month" : "\(Money.format(monthly - done)) left this month",
-                      systemImage: "calendar").foregroundStyle(.secondary)
+                Label { AmountText(done == 0 ? "\(Money.format(monthly)) due this month" : "\(Money.format(monthly - done)) left this month") } icon: {
+                    Image(systemName: "calendar")
+                }.foregroundStyle(.secondary)
             }
         } else {
             Label("Add any time", systemImage: "calendar").foregroundStyle(.secondary)
@@ -79,10 +80,10 @@ struct JarCard: View {
                         HStack {
                             Text(jar.name).font(.headline).lineLimit(1)
                             Spacer()
-                            Text("\(saved * 100 / max(jar.goal, 1))%").fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit()
+                            AmountText("\(Money.percent(saved * 100 / max(jar.goal, 1)))").fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit()
                         }
-                        Text(Money.format(saved)).font(.title2.weight(.bold)).monospacedDigit()
-                        Text("of \(Money.format(jar.goal))").foregroundStyle(.secondary).monospacedDigit()
+                        AmountText(Money.format(saved)).font(.title2.weight(.bold)).monospacedDigit()
+                        AmountText("of \(Money.format(jar.goal))").foregroundStyle(.secondary).monospacedDigit()
                         MonthlyStatus(jar: jar).font(.callout).lineLimit(1).padding(.top, 5)
                     }
                     .padding([.horizontal, .top], 16)
@@ -119,12 +120,13 @@ struct JarDetailView: View {
                 HStack(spacing: 36) {
                     JarPicture(level: Double(max(saved, 0)) / Double(max(jar.goal, 1)), color: color).frame(height: 210)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(Money.format(saved)).font(.system(size: 42, weight: .bold)).monospacedDigit()
-                        Text(saved >= jar.goal ? "saved of \(Money.format(jar.goal))" : "\(Money.format(jar.goal - saved)) to go of \(Money.format(jar.goal))")
+                        AmountText(Money.format(saved)).font(.system(size: 42, weight: .bold)).monospacedDigit()
+                        AmountText(saved >= jar.goal ? "saved of \(Money.format(jar.goal))" : "\(Money.format(jar.goal - saved)) to go of \(Money.format(jar.goal))")
                             .font(.title3).foregroundStyle(.secondary).monospacedDigit()
                         MonthlyStatus(jar: jar)
+                        if let bank = store.data.account(jar.bankID) { Text("Kept in \(bank.title)").foregroundStyle(.secondary) }
                         if let date = store.data.projectedFinish(for: jar), let monthly = jar.monthly {
-                            Text("At \(Money.format(monthly)) a month, full by \(date.formatted(.dateTime.month(.wide).year()))").foregroundStyle(.secondary)
+                            AmountText("At \(Money.format(monthly)) a month, full by \(date.formatted(.dateTime.month(.wide).year()))").foregroundStyle(.secondary)
                         }
                         HStack(spacing: 10) {
                             Button("Put money") { paying = true }.buttonStyle(.primary)
@@ -141,7 +143,7 @@ struct JarDetailView: View {
                     VStack(spacing: 0) {
                         ForEach(entries) { entry in
                             if entry.id != entries.first?.id { Divider().padding(.leading, 16) }
-                            EntryRow(entry: entry, account: store.data.account(entry.accountID)?.title) { entryToDelete = entry }
+                            EntryRow(entry: entry, account: store.data.account(entry.accountID)?.title, edit: { store.composer = .jarEntry(entry) }) { entryToDelete = entry }
                         }
                     }
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
@@ -160,20 +162,25 @@ struct JarDetailView: View {
 }
 
 struct EntryRow: View {
+    /// Redraws the amounts when the eye hides or shows them.
+    @EnvironmentObject private var store: AppStore
     let entry: JarEntry
     let account: String?
+    let edit: () -> Void
     let delete: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
+            Button(action: edit) { HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(.medium)
-                Text([entry.date.formatted(date: .abbreviated, time: .omitted), account.map { "from \($0)" },
+                Text([entry.date.formatted(date: .abbreviated, time: .omitted), account.map { entry.kind == .withdrawal ? "back to \($0)" : "from \($0)" },
                       entry.reference.map { "ref \($0)" }, entry.note.isEmpty ? nil : entry.note].compactMap { $0 }.joined(separator: ", "))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Text((entry.kind == .withdrawal ? "−" : "+") + Money.format(entry.amount)).monospacedDigit().fontWeight(.semibold)
+            AmountText((entry.kind == .withdrawal ? "−" : "+") + Money.format(entry.amount)).monospacedDigit().fontWeight(.semibold)
+            }.contentShape(Rectangle()) }.buttonStyle(.plain).help("Edit")
             Button(action: delete) { Image(systemName: "trash").foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(Rectangle()) }
                 .buttonStyle(.plain).help("Delete entry").accessibilityLabel("Delete entry")
         }

@@ -23,15 +23,26 @@ With a free account, Apple makes you press Run again every 7 days. Your data sta
 
 **Connect it:** on the Mac, choose iPhone in the sidebar, then Connect an iPhone, and pick a password or a one-time key. On the iPhone, open Settings, tap Connect to your Mac, scan the QR code and type the password or key. This is needed once per iPhone.
 
+**Hidden until you look:** both apps cover amounts with a grey pill after every unlock. Names, dates and charts stay visible. Click the eye at the top of a page and use Face ID, Touch ID or your PIN to show the amounts everywhere; click it again to hide them. They hide themselves after 5 minutes. The iPhone also hides them whenever you leave the app.
+
+**Quick add on iPhone:** press and hold the MoneyJar icon and choose Add expense or Add income. You can also say "Add expense in MoneyJar" to Siri, or pick the action in Shortcuts or for the Action button. MoneyJar asks you to unlock first, then opens the form.
+
 **How syncing works**
 
 - It runs while MoneyJar is open and unlocked on both, on the same network. Changes on the iPhone go over straight away; changes on the Mac arrive within about 15 seconds.
 - Changes go both ways, deletions included. If the same record was changed on both, the later change is kept.
 - An EMI marked as paid on both keeps both expenses, but only one counts as the EMI payment. Delete the extra one.
+- You can hide EMIs on any connected iPhone: on the Mac, choose iPhone in the sidebar, then Choose EMIs, and pick which ones, or hide all of them including new ones. From its next sync, that iPhone keeps those EMIs, their payments and their reminders off its screens. They still sync, so its totals match the Mac's.
 - The QR code never contains the password or key. It works once, for five minutes and five tries. After that, each iPhone has its own random key, and all traffic is encrypted (X25519, ChaCha20-Poly1305).
 - If macOS asks whether MoneyJar may accept incoming connections or find devices on the local network, allow it. Guest and office Wi-Fi often block devices from reaching each other.
 
-Backups, analytics and EMI reminders are only on the Mac.
+Backups and analytics are only on the Mac.
+
+## Accounting month
+
+An expense or income normally counts in the month of its date. Under "Counts in" you can choose the month before or after instead, so a salary paid on 31 January can count in February. Monthly totals, lists and charts follow that month; the date stays as it is. Money put in jars always counts in the month of its date.
+
+Both apps need this version to sync. An older one asks you to update.
 
 ## Backing up to Google Drive
 
@@ -44,9 +55,21 @@ Backups, analytics and EMI reminders are only on the Mac.
 - **In a backup:** each backup is encrypted to your public key (HPKE, Curve25519). The file carries the public key and the private key, with the private key locked by your backup passphrase. Without the passphrase or your recovery key file, nobody can open it, and altered files are refused.
 - **What can't be recovered:** if you lose both the backup passphrase and the recovery key file, your backups can't be opened.
 
-## EMI reminders
+## What's left in each account
 
-Three days before an unpaid EMI is due, at 9 in the morning, macOS shows a reminder, even if MoneyJar is closed. macOS holds the reminders, outside the encrypted data file, so they leave out the loan's name and amount unless you turn that on in Settings.
+Overview and Accounts show what's left in each account: income received in it, less expenses paid from it and money put in jars, plus anything taken back out. To move money between two of your own accounts, add a self transfer; it isn't counted as income or spending. Each jar can have a "To account", where its money is kept. Transfers to the jar show that account, and changing it updates the past ones too. To change where a transfer came from, or its amount, date, reference or note, open it in Transactions or in the jar's history. The jar's money counts in that account, which also shows how much of its amount is in jars.
+
+The amounts cover only what you've recorded. To match your bank, edit an account and enter its opening balance: what was in it before the first thing you recorded. It counts in "Left over", but not as money received. Records without an account are shown as "No account set", so the accounts add up to "Left over" plus the jars kept in an account.
+
+## Recurring payments
+
+Add rent, a cook, a maid or a subscription once, with how often it repeats: every week, month, 3 months, 6 months or year. When it's due, "Mark as paid" adds the expense, and you can change the amount or skip that one. MoneyJar never records or sends a payment by itself. They're under Recurring on the Mac and Payments on the iPhone.
+
+## Reminders
+
+Reminders come at 9 in the morning, even if MoneyJar is closed: three days before an unpaid EMI, and for recurring payments on the day or 1, 3 or 7 days before, as you choose. The Mac and the iPhone each show their own. An iPhone learns about changes made on the Mac when you next open and unlock the app there.
+
+The system holds the reminders, outside the encrypted data file, so they leave out the name and amount unless you turn that on in Settings.
 
 ## Development
 

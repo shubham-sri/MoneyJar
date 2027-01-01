@@ -24,7 +24,7 @@ struct BackupView: View {
     private var folderIsDrive: Bool { folder?.path.contains("/CloudStorage/GoogleDrive-") ?? false }
 
     var body: some View {
-        Page(title: "Backup", scrolls: false) {} content: {
+        Page(title: "Backup", scrolls: false, hasAmounts: false) {} content: {
         Form {
             if store.contents.backupKeys == nil {
                 Section("Protect your backups") {
@@ -203,8 +203,9 @@ struct RestoreSheet: View {
                 if let opened {
                     Section {
                         LabeledContent("Jars", value: "\(opened.data.jars.count)")
-                        LabeledContent("Saved in jars", value: Money.format(opened.data.jars.reduce(0) { $0 + opened.data.saved(in: $1.id) }))
+                        LabeledContent("Saved in jars") { AmountText(Money.format(opened.data.jars.reduce(0) { $0 + opened.data.saved(in: $1.id) })) }
                         LabeledContent("EMIs", value: "\(opened.data.loans.count)")
+                        LabeledContent("Recurring payments", value: "\(opened.data.recurring.count)")
                         LabeledContent("Transactions", value: "\(opened.data.transactionCount)")
                     } header: { Text("Backup from \(file.createdAt.formatted(date: .abbreviated, time: .shortened))") } footer: {
                         Footnote("Restoring replaces everything in MoneyJar on this Mac. You can undo it from the Backup screen.")

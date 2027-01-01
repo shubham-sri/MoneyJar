@@ -4,7 +4,10 @@ import Network
 
 /// First message, readable by anyone. Says who is calling and offers a key used only for this connection.
 struct ClientHello: Codable {
-    var version = 1
+    /// Raised when records gain something an older app would drop. 2 added the accounting month, 3 recurring payments, 4 transfers between accounts,
+    /// 5 the account a jar is kept in, 6 to 8 hiding EMIs on an iPhone, 9 opening balances.
+    static let current = 9
+    var version = ClientHello.current
     /// The one-time token from the QR code, or this device's ID once connected.
     let token: String?
     let device: UUID?
@@ -23,9 +26,11 @@ enum SyncMessage: Codable {
     case paired(mac: UUID, name: String, key: Data)
     case wrongSecret(triesLeft: Int)
     case check(digest: Data)
-    case upToDate
+    case upToDate(hidden: HiddenEMIs)
     case sendYours
     case snapshot(SyncSnapshot)
+    /// The merged data, and the EMIs the iPhone should keep off its screens.
+    case answer(SyncSnapshot, hidden: HiddenEMIs)
     case failed(Problem)
     enum Problem: String, Codable { case wrongClock, notSaved }
 }

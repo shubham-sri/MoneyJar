@@ -23,12 +23,14 @@ struct SettingsScreen: View {
                 } header: { Text("Sync") } footer: {
                     Text(store.mac == nil ? "On your Mac, open MoneyJar and choose iPhone in the sidebar to get a QR code."
                          : "Syncs while MoneyJar is open and unlocked on both, on the same Wi-Fi. If the same record was changed on both, the later change is kept.")
+                    + Text(!store.hiddenEMIs.isEmpty ? " \(store.hiddenEMIs.all ? "EMIs" : "Some EMIs") are hidden on this iPhone, as chosen on your Mac. Totals still count their payments." : "")
                 }
                 Section {
                     NavigationLink("Accounts") { AccountsScreen() }
                     NavigationLink("Expense categories") { NamesScreen(isIncome: false) }
                     NavigationLink("Income sources") { NamesScreen(isIncome: true) }
                 }
+                ReminderSection(reminders: store.reminders)
                 Section("Security") {
                     if VaultStore.touchIDAvailable {
                         Toggle("Unlock with \(VaultStore.biometryName)", isOn: .init(get: { store.touchIDEnabled }, set: { store.setTouchID($0) }))
@@ -80,16 +82,22 @@ struct AccountsScreen: View {
             if store.data.accounts.isEmpty { Text("Add the accounts you pay from.").foregroundStyle(.secondary) }
             ForEach(store.data.accounts) { account in
                 Button { editing = account } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(account.title)
-                        Text(account.detail).font(.footnote).foregroundStyle(.secondary)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(account.title)
+                            Text(account.detail).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        let left = store.data.leftByAccount().first { $0.id == account.id }?.amount ?? 0
+                        AmountText("\(Money.format(left)) left").monospacedDigit().foregroundStyle(left < 0 ? Theme.spent : .secondary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
         .jarList()
+        .eye(store)
         .navigationTitle("Accounts").smallTitle()
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("New account") } }
         .sheet(isPresented: $adding) { AccountForm(account: nil) }
@@ -104,6 +112,7 @@ struct AccountForm: View {
     @ViewState private var title: String
     @ViewState private var bank: String
     @ViewState private var last4: String
+    @ViewState private var opening: String
     @ViewState private var confirmDelete = false
 
     init(account: Account?) {
@@ -111,13 +120,20 @@ struct AccountForm: View {
         _title = ViewState(initialValue: account?.title ?? "")
         _bank = ViewState(initialValue: account?.bank ?? "")
         _last4 = ViewState(initialValue: account?.last4 ?? "")
+        _opening = ViewState(initialValue: account?.opening.map { Money.plain($0) } ?? "")
+    }
+
+    /// What the account will show with the balance typed in the form.
+    private var leftWithOpening: Paise? {
+        guard let account, let amount = Money.parseOrZero(opening) else { return nil }
+        return (store.data.leftByAccount().first { $0.id == account.id }?.amount ?? 0) - (store.data.account(account.id)?.opening ?? 0) + amount
     }
 
     private func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         FormSheet(title: account == nil ? "New account" : "Edit account", confirm: account == nil ? "Add" : "Save",
-                  disabled: trim(title).isEmpty || trim(bank).isEmpty || !(last4.isEmpty || last4.count == 4), action: save) {
+                  disabled: trim(title).isEmpty || trim(bank).isEmpty || !(last4.isEmpty || last4.count == 4) || Money.parseOrZero(opening) == nil, action: save) {
             Section {
                 TextField("Title", text: $title, prompt: Text("Title, such as Salary account"))
                 HStack {
@@ -127,11 +143,25 @@ struct AccountForm: View {
                 TextField("Last 4 digits", text: $last4, prompt: Text("Last 4 digits (optional)")).digitKeyboard()
                     .onChange(of: last4) { _, new in last4 = String(new.filter { $0.isASCII && $0.isNumber }.suffix(4)) }
             }
+            Section {
+                LabeledContent("Opening balance") {
+                    HStack(spacing: 2) {
+                        Text("₹").foregroundStyle(.secondary)
+                        TextField("Opening balance", text: $opening, prompt: Text("0")).labelsHidden().monospacedDigit().amountKeyboard().fixedSize()
+                            .modifier(AmountMask(store: store, text: opening))
+                    }
+                }
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Optional. What was in the account before the first thing you recorded here.")
+                    if let left = leftWithOpening { AmountText("\(Money.format(left)) left now, including jars kept here. Compare this with your bank.") }
+                }
+            }
             if account != nil { Button("Delete account", role: .destructive) { confirmDelete = true }.foregroundStyle(Theme.spent) }
         }
         .confirmationDialog("Delete “\(account?.title ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) { if let account, store.update({ $0.deleteAccount(account.id) }) { dismiss() } }
-        } message: { Text("Records that use it are kept without an account.") }
+        } message: { Text("Records that use it are kept without an account.\(account?.opening == nil ? "" : " Its opening balance is removed.")") }
     }
 
     private func save() -> Bool {
@@ -139,6 +169,7 @@ struct AccountForm: View {
         result.title = trim(title)
         result.bank = trim(bank)
         result.last4 = last4.isEmpty ? nil : last4
+        result.opening = Money.parseOrZero(opening).flatMap { $0 > 0 ? $0 : nil }
         return store.update { d in
             if let i = d.accounts.firstIndex(where: { $0.id == result.id }) { d.accounts[i] = result } else { d.accounts.append(result) }
         }

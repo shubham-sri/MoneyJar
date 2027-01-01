@@ -8,7 +8,7 @@ struct SettingsView: View {
     @ViewState private var changingPIN = false
 
     var body: some View {
-        Page(title: "Settings", scrolls: false) {} content: {
+        Page(title: "Settings", scrolls: false, hasAmounts: false) {} content: {
         Form {
             Section("Security") {
                 LabeledContent("PIN") { Button("Change…") { changingPIN = true } }

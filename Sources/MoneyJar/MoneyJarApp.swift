@@ -1,4 +1,5 @@
 import AppKit
+import MoneyJarCore
 import MoneyJarUI
 import SwiftUI
 import UserNotifications
@@ -23,7 +24,13 @@ struct MoneyJarApp: App {
                 Button("Add Expense") { store.composer = .new(.expense) }.keyboardShortcut("n").disabled(store.phase != .unlocked)
                 Button("Add Income") { store.composer = .new(.income) }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(store.phase != .unlocked)
             }
+            CommandGroup(after: .newItem) {
+                Button("Add Self Transfer") { store.composer = .newTransfer }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(store.phase != .unlocked)
+            }
             CommandGroup(after: .appInfo) {
+                Button(store.revealed ? "Hide Amounts" : "Show Amounts") { if store.revealed { store.hide() } else { store.reveal() } }
+                    .keyboardShortcut("e")
+                    .disabled(store.phase != .unlocked)
                 Button("Lock MoneyJar") { store.lock() }
                     .keyboardShortcut("l")
                     .disabled(store.phase != .unlocked)
@@ -34,8 +41,8 @@ struct MoneyJarApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    var store: AppStore? { didSet { showEMIsIfAsked() } }
-    private var openedFromReminder = false
+    var store: AppStore? { didSet { showPaymentIfAsked() } }
+    private var openedReminder: String?
     private var timer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -65,19 +72,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         [.banner, .list, .sound]
     }
 
-    /// Clicking a reminder leads to the EMIs page, after unlocking if needed.
+    /// Clicking a reminder leads to its page, after unlocking if needed.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let id = response.notification.request.identifier
         await MainActor.run {
-            openedFromReminder = true
-            showEMIsIfAsked()
+            openedReminder = id
+            showPaymentIfAsked()
         }
     }
 
-    private func showEMIsIfAsked() {
-        guard openedFromReminder, let store else { return }
-        openedFromReminder = false
+    private func showPaymentIfAsked() {
+        guard let id = openedReminder, let store else { return }
+        openedReminder = nil
         store.openLoanID = nil
-        store.section = .emis
+        store.section = id.hasPrefix(RecurringDue.idPrefix) ? .recurring : .emis
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -117,6 +125,7 @@ struct MainView: View {
                 case .transactions: TransactionsView()
                 case .jars: JarsView()
                 case .emis: EMIsView()
+                case .recurring: RecurringView()
                 case .analytics: AnalyticsView()
                 case .accounts: AccountsView()
                 case .sync: SyncView()
@@ -127,7 +136,8 @@ struct MainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.page.ignoresSafeArea())
-        .sheet(item: $store.composer) { TransactionEditor($0) }
+        .sheet(item: $store.composer) { ComposerSheet(composer: $0) }
+        .sheet(isPresented: $store.askingPIN) { RevealPINSheet(store: store) }
     }
 }
 
@@ -144,13 +154,13 @@ struct Sidebar: View {
             ForEach(Array(AppStore.Section.allCases.enumerated()), id: \.element) { index, section in
                 if section == .accounts { Color.clear.frame(height: 14) }
                 SidebarButton(title: section.rawValue, symbol: section == .jars ? nil : section.symbol, selected: store.section == section,
-                              badge: section == .emis ? store.data.emisNeedingAttention().count : 0) {
+                              badge: section == .emis ? store.data.emisNeedingAttention().count : section == .recurring ? store.data.recurringNeedingAttention().count : 0) {
                     if section == .jars { store.openJarID = nil }
                     if section == .emis { store.openLoanID = nil }
                     if section == .transactions { store.filter = .init() }
                     store.section = section
                 }
-                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                .keyboardShortcut(KeyEquivalent(Character("\((index + 1) % 10)")))
             }
             Spacer()
             SidebarButton(title: "Lock", symbol: "lock", selected: false) { store.lock() }.help("Lock MoneyJar (⌘L)")

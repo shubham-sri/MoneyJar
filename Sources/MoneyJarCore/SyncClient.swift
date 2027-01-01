@@ -2,6 +2,14 @@ import CryptoKit
 import Foundation
 import Network
 
+/// What came back from the Mac.
+public struct SyncAnswer {
+    /// nil when both already match.
+    public let snapshot: SyncSnapshot?
+    /// What this iPhone should keep off its screens.
+    public let hidden: HiddenEMIs
+}
+
 /// The iPhone's side. It always makes the call; the Mac answers.
 @MainActor
 public enum SyncClient {
@@ -20,24 +28,23 @@ public enum SyncClient {
         }
     }
 
-    /// Swaps changes with the Mac. Returns nil when both already match; otherwise the merged data,
-    /// which must be merged once more in case something changed here while waiting.
-    public static func sync(_ mine: SyncSnapshot, with peer: SyncPeer, device: UUID) async throws -> SyncSnapshot? {
+    /// Swaps changes with the Mac. Merged data must be merged once more, in case something changed here while waiting.
+    public static func sync(_ mine: SyncSnapshot, with peer: SyncPeer, device: UUID) async throws -> SyncAnswer {
         guard let address = peer.address else { throw SyncError.notConnected }
         let connection = try await call(address, token: nil, device: device, shared: peer.key)
         defer { connection.close() }
         try await connection.send(.check(digest: mine.digest))
         switch try await connection.receive() {
-        case .upToDate: return nil
+        case .upToDate(let hidden): return SyncAnswer(snapshot: nil, hidden: hidden)
         case .sendYours: break
         default: throw SyncError.insecure
         }
         connection.limit(to: 60)
         try await connection.send(.snapshot(mine))
         switch try await connection.receive() {
-        case .snapshot(let merged):
+        case let .answer(merged, hidden):
             guard merged.hasPlausibleTimes() else { throw SyncError.wrongClock }
-            return merged
+            return SyncAnswer(snapshot: merged, hidden: hidden)
         case .failed(.wrongClock): throw SyncError.wrongClock
         case .failed(.notSaved): throw SyncError.notSaved
         default: throw SyncError.insecure

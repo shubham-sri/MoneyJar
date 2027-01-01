@@ -1,18 +1,56 @@
 import MoneyJarCore
 import MoneyJarUI
 import SwiftUI
+#if os(iOS)
+import UserNotifications
+
+/// Shows reminders while the app is open, and notes when one is tapped.
+@MainActor
+final class ReminderTaps: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    static let shared = ReminderTaps()
+    @Published var count = 0
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await MainActor.run { count += 1 }
+    }
+}
+#endif
 
 /// The whole iPhone app. The Xcode project only wraps this in an `App`.
 public struct PhoneRoot: View {
     @StateObject private var store = PhoneStore()
+    @ObservedObject private var quickAdd = QuickAdd.shared
     @Environment(\.scenePhase) private var scene
     @ViewState private var leftAt: Date?
 
-    public init() {}
+    public init() {
+        #if os(iOS)
+        // Set while launching, so a tap that opens the app isn't missed.
+        UNUserNotificationCenter.current().delegate = ReminderTaps.shared
+        #endif
+    }
+
+    /// The form to open now. It waits for unlocking, for the check below that may lock the app again, and for an open form to close.
+    private var quickForm: QuickAdd.Form? {
+        scene == .active && leftAt == nil && store.phase == .unlocked && quickAdd.openForms == 0 ? quickAdd.pending : nil
+    }
 
     public var body: some View {
         PhoneScreens()
             .environmentObject(store)
+            .onChange(of: quickForm, initial: true) { _, form in
+                guard let form else { return }
+                store.quickAdd = .new(isIncome: form == .income)
+                quickAdd.pending = nil
+            }
+            .onChange(of: store.phase) { _, now in if now != .unlocked { store.quickAdd = nil; quickAdd.openForms = 0 } }
+            #if os(iOS)
+            .onReceive(ReminderTaps.shared.$count) { if $0 > 0 { store.tab = .payments } }
+            #endif
             .overlay {
                 // Keeps amounts out of the app switcher.
                 if scene != .active && store.phase == .unlocked { Cover() }
@@ -22,7 +60,9 @@ public struct PhoneRoot: View {
             }
             .onChange(of: scene) { _, now in
                 switch now {
-                case .background: leftAt = Date()
+                case .background:
+                    leftAt = Date()
+                    store.hide()
                 case .active:
                     // A minute's grace, so you can check a reference in your bank app halfway through a form.
                     if let leftAt, Date().timeIntervalSince(leftAt) > 60 { store.lock() }
@@ -62,14 +102,16 @@ struct Tabs: View {
     @EnvironmentObject private var store: PhoneStore
 
     var body: some View {
-        TabView {
-            OverviewScreen().tabItem { Label("Overview", systemImage: "square.grid.2x2") }
-            TransactionsScreen().tabItem { Label("Transactions", systemImage: "list.bullet.rectangle") }
-            JarsScreen().tabItem { Label("Jars", systemImage: "shippingbox") }
-            LoansScreen().tabItem { Label("EMIs", systemImage: "calendar.badge.clock") }
-                .badge(store.data.emisNeedingAttention().count)
-            SettingsScreen().tabItem { Label("Settings", systemImage: "gearshape") }
+        TabView(selection: $store.tab) {
+            OverviewScreen().tabItem { Label("Overview", systemImage: "square.grid.2x2") }.tag(PhoneStore.Tab.overview)
+            TransactionsScreen().tabItem { Label("Transactions", systemImage: "list.bullet.rectangle") }.tag(PhoneStore.Tab.transactions)
+            JarsScreen().tabItem { Label("Jars", systemImage: "shippingbox") }.tag(PhoneStore.Tab.jars)
+            LoansScreen().tabItem { Label("Payments", systemImage: "calendar.badge.clock") }.tag(PhoneStore.Tab.payments)
+                .badge(store.shown.emisNeedingAttention().count + store.data.recurringNeedingAttention().count)
+            SettingsScreen().tabItem { Label("Settings", systemImage: "gearshape") }.tag(PhoneStore.Tab.settings)
         }
+        .sheet(isPresented: $store.askingPIN) { RevealPINSheet(store: store) }
+        .sheet(item: $store.quickAdd) { ComposerSheet(composer: $0) }
     }
 }
 

@@ -2,13 +2,13 @@ import MoneyJarCore
 import MoneyJarUI
 import SwiftUI
 
-extension EMI {
+extension DueItem {
     var dueText: String {
         let days = daysLeft()
         switch days {
         case 0: return "Due today"
         case 1: return "Due tomorrow"
-        case 2...: return "Due \(instalment.due.formatted(.dateTime.day().month(.wide)))"
+        case 2...: return "Due \(due.formatted(.dateTime.day().month(.wide)))"
         default: return days == -1 ? "1 day late" : "\(-days) days late"
         }
     }
@@ -17,33 +17,54 @@ extension EMI {
 struct LoansScreen: View {
     @EnvironmentObject private var store: PhoneStore
     @ViewState private var adding = false
+    @ViewState private var addingRecurring = false
+    @ViewState private var editing: RecurringDue?
+    @ViewState private var paying: RecurringDue?
 
     var body: some View {
         NavigationStack {
             List {
-                if store.data.loans.isEmpty { Text("Add a loan or a purchase you're paying off monthly.").foregroundStyle(.secondary) }
-                ForEach(store.data.loans) { loan in
-                    NavigationLink(value: loan.id) {
-                        let next = store.data.nextEMI(for: loan)
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(loan.title).fontWeight(.medium).lineLimit(1)
-                                Text(next?.dueText ?? "Paid off").font(.subheadline).foregroundStyle(next?.status() == .overdue ? Theme.spent : .secondary)
-                            }
-                            Spacer()
-                            if let next { Text(Money.format(next.instalment.amount)).monospacedDigit().fontWeight(.medium) }
-                        }
-                        .padding(.vertical, 4)
+                Section("Recurring") {
+                    if store.data.recurring.isEmpty {
+                        Text("Add your rent, cook, maid or subscriptions, and get a reminder before each one.").foregroundStyle(.secondary)
+                        Button("Add a payment") { addingRecurring = true }
+                    }
+                    ForEach(store.data.recurring.map { store.data.nextDue(for: $0) }.sorted { $0.due < $1.due }) { item in
+                        RecurringRow(item: item, pay: { paying = item }) { editing = item }.padding(.vertical, 4)
                     }
                 }
+                if !store.hiddenEMIs.all { Section("EMIs") {
+                    if store.shown.loans.isEmpty { Text("Add a loan or a purchase you're paying off monthly.").foregroundStyle(.secondary) }
+                    ForEach(store.shown.loans) { loan in
+                        NavigationLink(value: loan.id) {
+                            let next = store.data.nextEMI(for: loan)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(loan.title).fontWeight(.medium).lineLimit(1)
+                                    Text(next?.dueText ?? "Paid off").font(.subheadline).foregroundStyle(next?.status() == .overdue ? Theme.spent : .secondary)
+                                }
+                                Spacer()
+                                if let next { AmountText(Money.format(next.instalment.amount)).monospacedDigit().fontWeight(.medium) }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                }
+                } }
             }
             .jarList()
             .refreshable { await store.syncNow() }
-            .navigationTitle("EMIs")
+            .eye(store)
+            .navigationTitle("Payments")
             .navigationDestination(for: UUID.self) { LoanScreen(id: $0) }
-            .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("New EMI") } }
+            .toolbar { ToolbarItem(placement: .primaryAction) { Menu {
+                Button("New recurring payment") { addingRecurring = true }
+                if !store.hiddenEMIs.all { Button("New EMI") { adding = true } }
+            } label: { Image(systemName: "plus") }.accessibilityLabel("Add") } }
         }
         .sheet(isPresented: $adding) { LoanForm(loan: nil) }
+        .sheet(isPresented: $addingRecurring) { RecurringForm(item: nil) }
+        .sheet(item: $editing) { RecurringForm(item: $0) }
+        .sheet(item: $paying) { PayRecurringForm(item: $0) }
     }
 }
 
@@ -55,7 +76,7 @@ struct LoanScreen: View {
     @ViewState private var editing = false
 
     var body: some View {
-        if let loan = store.data.loans.first(where: { $0.id == id }) { content(loan) } else {
+        if let loan = store.shown.loans.first(where: { $0.id == id }) { content(loan) } else {
             Text("This EMI was deleted.").foregroundStyle(.secondary).onAppear { dismiss() }
         }
     }
@@ -65,8 +86,8 @@ struct LoanScreen: View {
         let next = emis.first { !$0.isPaid }
         return List {
             Section {
-                LabeledContent("Still owed", value: Money.format(store.data.outstanding(for: loan)))
-                LabeledContent("Monthly EMI", value: Money.format(loan.emi))
+                LabeledContent("Still owed") { AmountText(Money.format(store.data.outstanding(for: loan))) }
+                LabeledContent("Monthly EMI") { AmountText(Money.format(loan.emi)) }
                 LabeledContent("Interest", value: "\(Loan.formatRate(loan.rate))% a year")
                 LabeledContent("Paid", value: "\(emis.filter(\.isPaid).count) of \(emis.count)")
                 if let next { Button("Mark \(next.instalment.due.formatted(.dateTime.month(.wide))) EMI as paid") { paying = next } }
@@ -78,12 +99,13 @@ struct LoanScreen: View {
                             .accessibilityLabel(emi.isPaid ? "Paid" : "Not paid")
                         Text(emi.instalment.due.formatted(date: .abbreviated, time: .omitted))
                         Spacer()
-                        Text(Money.format(emi.payment?.amount ?? emi.instalment.amount)).monospacedDigit().foregroundStyle(emi.isPaid ? .secondary : .primary)
+                        AmountText(Money.format(emi.payment?.amount ?? emi.instalment.amount)).monospacedDigit().foregroundStyle(emi.isPaid ? .secondary : .primary)
                     }
                 }
             }
         }
         .jarList()
+        .eye(store)
         .navigationTitle(loan.title).smallTitle()
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } } }
         .sheet(item: $paying) { PayForm(emi: $0) }
@@ -171,17 +193,17 @@ struct LoanForm: View {
         let draft = draft, covers = draft?.emiCoversLoan ?? true
         FormSheet(title: loan == nil ? "New EMI" : "Edit EMI", confirm: loan == nil ? "Add" : "Save", disabled: draft == nil || !covers, action: save) {
             Section {
-                field("Loan amount", $amount, "₹2,00,000").amountKeyboard()
+                field("Loan amount", $amount, "₹2,00,000", isMoney: true).amountKeyboard()
                 field("Provider", $provider, "Bajaj Finance")
                 field("What it's for", $name, "Optional")
             }
             Section {
                 field("Interest, % a year", $rate, "0 for no-cost").amountKeyboard()
                 field("Months", $tenure, "36").digitKeyboard()
-                field("Lender's EMI", $customEMI, draft.map { Money.format($0.calculatedEMI) } ?? "Optional").amountKeyboard()
+                field("Lender's EMI", $customEMI, draft.map { Money.format($0.calculatedEMI) } ?? "Optional", isMoney: true).amountKeyboard()
             } footer: {
                 if !covers { Text("That EMI is too low to pay off the loan in this time.").foregroundStyle(Theme.spent) }
-                else if let draft { Text("\(Money.format(draft.emi)) a month") }
+                else if let draft { AmountText("\(Money.format(draft.emi)) a month") }
             }
             Section {
                 DatePicker("Start date", selection: $startDate, displayedComponents: .date)
@@ -204,14 +226,19 @@ struct LoanForm: View {
         } message: { Text("Its schedule is removed. Payments already in Transactions are kept.") }
     }
 
-    private func field(_ label: String, _ text: Binding<String>, _ prompt: String) -> some View {
-        LabeledContent(label) { TextField(label, text: text, prompt: Text(prompt)).labelsHidden().multilineTextAlignment(.trailing) }
+    private func field(_ label: String, _ text: Binding<String>, _ prompt: String, isMoney: Bool = false) -> some View {
+        LabeledContent(label) {
+            let box = TextField(label, text: text, prompt: Text(prompt)).labelsHidden().multilineTextAlignment(.trailing)
+            if isMoney { box.modifier(AmountMask(store: store, text: text.wrappedValue)) } else { box }
+        }
     }
 
     private func save() -> Bool {
         guard let draft, draft.emiCoversLoan else { return false }
-        return store.update { d in
+        let saved = store.update { d in
             if let i = d.loans.firstIndex(where: { $0.id == draft.id }) { d.loans[i] = draft } else { d.loans.append(draft) }
         }
+        if saved { store.askForReminders() }
+        return saved
     }
 }

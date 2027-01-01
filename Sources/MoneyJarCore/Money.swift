@@ -1,6 +1,9 @@
 import Foundation
 
 public enum Money {
+    /// While true, `format`, `compact` and `percent` give dots, the same for every amount. Only changed on the main thread, by the store.
+    public nonisolated(unsafe) static var hidden = false
+
     /// Parses "1,50,000", "₹ 499.50" and so on. Returns nil for anything that isn't a positive amount.
     public static func parse(_ text: String) -> Paise? {
         let cleaned = text.filter { !$0.isWhitespace && $0 != "," && $0 != "₹" }
@@ -12,8 +15,19 @@ public enum Money {
         return total > 0 ? total : nil
     }
 
-    /// Indian digit grouping: ₹1,50,000. Paise appear only when there are some.
-    public static func format(_ amount: Paise) -> String {
+    /// For an optional amount: nothing typed, or zero, is 0. Returns nil for anything that isn't an amount.
+    public static func parseOrZero(_ text: String) -> Paise? {
+        text.allSatisfy { $0.isWhitespace || "₹0.".contains($0) } ? 0 : parse(text)
+    }
+
+    /// An amount to show on screen, or dots while amounts are hidden.
+    public static func format(_ amount: Paise) -> String { hidden ? "₹••••" : exact(amount) }
+
+    /// A share worked out from amounts, which would give them away.
+    public static func percent(_ value: Int) -> String { hidden ? "••%" : "\(value)%" }
+
+    /// Indian digit grouping: ₹1,50,000. Paise appear only when there are some. Shows the amount even while amounts are hidden.
+    public static func exact(_ amount: Paise) -> String {
         let value = abs(amount)
         var digits = String(value / 100)
         var groups: [String] = []
@@ -32,6 +46,7 @@ public enum Money {
 
     /// Short form for chart axes: ₹950, ₹12K, ₹1.5L, ₹2Cr.
     public static func compact(_ amount: Paise) -> String {
+        if hidden { return "₹••" }
         let rupees = Double(abs(amount)) / 100
         let (value, unit): (Double, String) = rupees >= 1e7 ? (rupees / 1e7, "Cr") : rupees >= 1e5 ? (rupees / 1e5, "L")
             : rupees >= 1e3 ? (rupees / 1e3, "K") : (rupees, "")

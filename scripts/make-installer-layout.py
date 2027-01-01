@@ -1,28 +1,26 @@
 """Writes scripts/installer.DS_Store, which tells Finder how to show the DMG window. Run it only to change the layout.
 
-Needs a mounted MoneyJar disk made by scripts/package.sh, and: pip install ds_store mac_alias
-Usage: python3 make-installer-layout.py "/Volumes/MoneyJar" scripts/installer.DS_Store
+Needs a disk made by scripts/package.sh, mounted at /Volumes/MoneyJar with no other MoneyJar disk open, and: pip install ds_store mac_alias
+Usage: python3 make-installer-layout.py /Volumes/MoneyJar scripts/installer.DS_Store
 """
+import getpass
+import os
+import subprocess
 import sys
 from ds_store import DSStore
-from mac_alias import Alias, Bookmark, URL
+from mac_alias import Alias, Bookmark
 
 volume, out = sys.argv[1:]
 picture = volume + "/.background/background.tiff"
-alias, bookmark = Alias.for_file(picture), Bookmark.for_file(picture)
-# Another open MoneyJar disk turns the path into "/Volumes/MoneyJar 1". Record the usual one.
-alias.volume.posix_path = "/Volumes/MoneyJar"
-
-
-def usual(value):
-    if isinstance(value, list): return [usual(v) for v in value]
-    if isinstance(value, URL): return URL(usual(value.absolute))
-    if isinstance(value, str): return "MoneyJar" if value == volume.split("/")[-1] else value.replace(volume, "/Volumes/MoneyJar").replace(volume.replace(" ", "%20"), "/Volumes/MoneyJar")
-    return value
-
-
-for _, entries in bookmark.tocs:
-    for key in entries: entries[key] = usual(entries[key])
+# Finder follows this bookmark to the picture. It has to come from macOS: one made by mac_alias stops working once the disk is built again.
+bookmark = Bookmark.from_bytes(subprocess.run(["swift", "-", picture], check=True, capture_output=True, input=b"""
+import Foundation
+FileHandle.standardOutput.write(try URL(fileURLWithPath: CommandLine.arguments[1]).bookmarkData(options: .minimalBookmark))
+""").stdout)
+# The rest says where the DMG is on this Mac, which nobody else needs to know.
+bookmark.tocs = [(number, {k: v for k, v in entries.items() if k != 0xf080}) for number, entries in bookmark.tocs[:1]]
+alias = Alias.for_file(picture)
+alias.volume.disk_image_alias = None  # Where the DMG is on this Mac.
 with DSStore.open(out, "w+") as d:
     d["."]["vSrn"] = ("long", 1)
     d["."]["bwsp"] = {
@@ -37,3 +35,8 @@ with DSStore.open(out, "w+") as d:
     d["."]["pBBk"] = bookmark
     d["MoneyJar.app"]["Iloc"] = (170, 205)
     d["Applications"]["Iloc"] = (470, 205)
+
+with open(out, "rb") as f:
+    written = f.read().lower()
+for private in (os.path.expanduser("~"), getpass.getuser()):
+    if private.lower().encode() in written or private.lower().encode("utf-16-be") in written: sys.exit(f"{out} contains {private}; don't publish it")

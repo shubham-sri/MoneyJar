@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="expense" android:icon="@drawable/ic_shopping_cart" android:shortcutShortLabel="@string/add_expense">
+        <intent android:action="moneyjar.phone.ADD_EXPENSE" android:targetPackage="local.moneyjar.phone" android:targetClass="moneyjar.phone.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="income" android:icon="@drawable/ic_south_west" android:shortcutShortLabel="@string/add_income">
+        <intent android:action="moneyjar.phone.ADD_INCOME" android:targetPackage="local.moneyjar.phone" android:targetClass="moneyjar.phone.MainActivity" />
+    </shortcut>
+</shortcuts>

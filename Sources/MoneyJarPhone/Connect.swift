@@ -22,11 +22,12 @@ struct ConnectScreen: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let link { approve(link) } else { scan }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) { if let link { approve(link) } else { scan } }
+                    .padding(16).frame(maxWidth: 520).frame(maxWidth: .infinity)
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden).background(Theme.page.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.page.ignoresSafeArea())
             .navigationTitle("Connect to your Mac").smallTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
@@ -35,37 +36,58 @@ struct ConnectScreen: View {
     }
 
     @ViewBuilder private var scan: some View {
-        Section {
+        Group {
             #if os(iOS)
-            Scanner { read($0) }.frame(height: 300).listRowInsets(EdgeInsets())
+            Scanner { read($0) }
             #else
-            Text("The camera view goes here.")
+            Theme.sidebar
             #endif
-        } footer: {
-            Text(message ?? "On your Mac, open MoneyJar, choose iPhone in the sidebar, then Connect an iPhone. Point this at the QR code.")
-                .foregroundStyle(message == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.spent))
         }
-        Section("Can't scan it?") {
-            TextField("Paste the code copied on your Mac", text: $pasted).plainTyping()
+        .frame(height: 300)
+        .overlay { ScanFrame().stroke(.white, style: .init(lineWidth: 4, lineCap: .round, lineJoin: .round)).frame(width: 190, height: 190).allowsHitTesting(false).accessibilityHidden(true) }
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        if let message { problem(message) }
+        VStack(spacing: 14) {
+            StepRow(1, "On your Mac, open MoneyJar and choose Phone in the sidebar.")
+            StepRow(2, "Click Connect a phone, then Show QR code.")
+            StepRow(3, "Point this camera at the code.")
+        }
+        Card(title: "Can't scan it?") {
+            TextField("Code from your Mac", text: $pasted, prompt: Text("Paste the code copied on your Mac")).entryBox().plainTyping()
             Button("Use this code") { read(pasted) }.disabled(pasted.isEmpty)
         }
     }
 
-    private func approve(_ link: PairingLink) -> some View {
-        Section {
-            LabeledContent("Mac", value: link.macName)
-            SecureField("Password or key from your Mac", text: $secret).plainTyping().onSubmit { connect(link) }.disabled(busy)
-            Button { connect(link) } label: {
-                HStack { Text(busy ? "Connecting…" : "Connect and sync"); if busy { Spacer(); ProgressView() } }
+    @ViewBuilder private func approve(_ link: PairingLink) -> some View {
+        VStack(spacing: 20) {
+            ConnectPicture().padding(.top, 12)
+            VStack(spacing: 6) {
+                Text(link.macName).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Text("Type the password you chose on this Mac, or the key it shows.").foregroundStyle(.secondary)
             }
-            .disabled(secret.isEmpty || busy)
-            Button("Scan a different code") { self.link = nil; message = nil; secret = "" }.disabled(busy)
-        } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                if let message { Text(message).foregroundStyle(Theme.spent) }
-                Text("What's on this iPhone and what's on your Mac are combined, on both. If iOS asks to find devices on your local network, allow it.")
-            }
+            .multilineTextAlignment(.center)
         }
+        .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 12) {
+            SecureField("Password or key from your Mac", text: $secret, prompt: Text("Password or key")).entryBox().plainTyping().onSubmit { connect(link) }.disabled(busy)
+            if let message { problem(message) }
+            Button { connect(link) } label: {
+                HStack(spacing: 10) {
+                    if busy { ProgressView().tint(.white) }
+                    Text(busy ? "Connecting…" : "Connect and sync").fontWeight(.semibold)
+                }
+                .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 50)
+                .background(Theme.accentFill, in: RoundedRectangle(cornerRadius: 11))
+            }
+            .buttonStyle(.plain).disabled(secret.isEmpty || busy)
+            Button("Scan a different code") { self.link = nil; message = nil; secret = "" }.frame(maxWidth: .infinity, minHeight: 44).disabled(busy)
+        }
+        Text("What's on this iPhone and what's on your Mac are combined, on both. If iOS asks to find devices on your local network, allow it.")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    private func problem(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.circle").foregroundStyle(Theme.spent)
     }
 
     private func read(_ text: String) {
@@ -80,6 +102,29 @@ struct ConnectScreen: View {
             busy = false
             if message == nil { dismiss() } else { secret = "" }
         }
+    }
+}
+
+private extension View {
+    func entryBox() -> some View {
+        textFieldStyle(.plain).labelsHidden().padding(.horizontal, 14).frame(height: 50)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 11))
+            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.line) }
+    }
+}
+
+/// The four corners that show where to hold the code.
+private struct ScanFrame: Shape {
+    func path(in r: CGRect) -> Path {
+        let side: CGFloat = 34, bend: CGFloat = 14
+        var path = Path()
+        for (x, y, dx, dy) in [(r.minX, r.minY, 1.0, 1.0), (r.maxX, r.minY, -1, 1), (r.maxX, r.maxY, -1, -1), (r.minX, r.maxY, 1, -1)] {
+            path.move(to: .init(x: x, y: y + side * dy))
+            path.addLine(to: .init(x: x, y: y + bend * dy))
+            path.addQuadCurve(to: .init(x: x + bend * dx, y: y), control: .init(x: x, y: y))
+            path.addLine(to: .init(x: x + side * dx, y: y))
+        }
+        return path
     }
 }
 

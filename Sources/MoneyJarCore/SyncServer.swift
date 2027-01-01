@@ -162,7 +162,7 @@ public final class SyncServer {
             return try await connection.send(.wrongSecret(triesLeft: offer.triesLeft))
         }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)
-        let peer = SyncPeer(id: device, name: cleanName.isEmpty ? "iPhone" : String(cleanName), key: KeyDerivation.randomBytes(32),
+        let peer = SyncPeer(id: device, name: cleanName.isEmpty ? "Phone" : String(cleanName), key: KeyDerivation.randomBytes(32),
                             hiddenEMIs: .init(all: offer.hidesEMIs))
         guard host.connected(peer) else { return try await connection.send(.failed(.notSaved)) }
         // Used once.

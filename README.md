@@ -1,6 +1,6 @@
 # MoneyJar
 
-A Mac app for savings jars, income, household expenses and EMIs, with analytics that show where the money goes. It has an iPhone app that syncs with it, no account, no server and no API keys, and costs nothing to run.
+A Mac app for savings jars, income, household expenses and EMIs, with analytics that show where the money goes. It has iPhone and Android apps that sync with it, no account, no server and no API keys, and costs nothing to run.
 
 ## Install
 
@@ -21,7 +21,7 @@ A native app (iOS 17 or later) that works on its own and syncs with the Mac over
 
 With a free account, Apple makes you press Run again every 7 days. Your data stays on the iPhone.
 
-**Connect it:** on the Mac, choose iPhone in the sidebar, then Connect an iPhone, and pick a password or a one-time key. On the iPhone, open Settings, tap Connect to your Mac, scan the QR code and type the password or key. This is needed once per iPhone.
+**Connect it:** on the Mac, choose Phone in the sidebar, then Connect a phone, and pick a password or a one-time key. On the iPhone, open Settings, tap Connect to your Mac, scan the QR code and type the password or key. This is needed once per iPhone.
 
 **Hidden until you look:** both apps cover amounts with a grey pill after every unlock. Names, dates and charts stay visible. Click the eye at the top of a page and use Face ID, Touch ID or your PIN to show the amounts everywhere; click it again to hide them. They hide themselves after 5 minutes. The iPhone also hides them whenever you leave the app.
 
@@ -32,11 +32,25 @@ With a free account, Apple makes you press Run again every 7 days. Your data sta
 - It runs while MoneyJar is open and unlocked on both, on the same network. Changes on the iPhone go over straight away; changes on the Mac arrive within about 15 seconds.
 - Changes go both ways, deletions included. If the same record was changed on both, the later change is kept.
 - An EMI marked as paid on both keeps both expenses, but only one counts as the EMI payment. Delete the extra one.
-- You can hide EMIs on any connected iPhone: on the Mac, choose iPhone in the sidebar, then Choose EMIs, and pick which ones, or hide all of them including new ones. From its next sync, that iPhone keeps those EMIs, their payments and their reminders off its screens. They still sync, so its totals match the Mac's.
+- You can choose which EMIs a connected phone shows: on the Mac, choose Phone in the sidebar, then Choose EMIs, and untick the ones to leave out, or turn off Show EMIs to leave out all of them including new ones. From its next sync, that phone keeps those EMIs, their payments and their reminders off its screens. They still sync, so its totals match the Mac's.
 - The QR code never contains the password or key. It works once, for five minutes and five tries. After that, each iPhone has its own random key, and all traffic is encrypted (X25519, ChaCha20-Poly1305).
 - If macOS asks whether MoneyJar may accept incoming connections or find devices on the local network, allow it. Guest and office Wi-Fi often block devices from reaching each other.
 
 Backups and analytics are only on the Mac.
+
+## Android app
+
+The same app for Android 10 or later, in `android`. It works on its own and syncs with the Mac exactly as the iPhone does, so everything under "How syncing works" applies to it too. A Mac can have several phones connected, iPhones and Android phones together.
+
+**Install it:** run `./scripts/package-android.sh`, which builds `dist/MoneyJar-Android.apk`. It needs JDK 17 or later and the Android SDK (`ANDROID_HOME`, or `~/Library/Android/sdk`). Copy the APK to the phone, open it and allow installing from that app. Or turn on USB debugging, connect the phone and run `adb install -r dist/MoneyJar-Android.apk`.
+
+The APK is signed with the debug key of the computer that built it (`~/.android/debug.keystore`). Android only installs an update signed with the same key, so build updates on the same computer, or keep that file.
+
+**Connect it:** on the Mac, choose Phone in the sidebar, then Connect a phone. On the Android phone, open Settings, tap Connect to your Mac, scan the QR code and type the password or key. If Android asks to find nearby devices, allow it.
+
+**What differs from the iPhone:** fingerprint or face unlock uses Android's own, if the phone has a strong one. Press and hold the icon to add an expense or income; there's no Siri or Shortcuts. Reminders can come some minutes after 9.
+
+**Data on the phone** is encrypted with AES-256. The key is locked by your PIN together with a key in the phone's secure hardware, and the data is left out of Google backups and phone-to-phone copies.
 
 ## Accounting month
 
@@ -73,6 +87,10 @@ The system holds the reminders, outside the encrypted data file, so they leave o
 
 ## Development
 
+Run `./scripts/check-android.sh` for the Android app. Its tests use the real screens without an emulator, and on a Mac they also connect to the Mac's own syncing code (`Sources/MacCheck`) and compare what both work out from the same records. They don't cover the camera, fingerprint or secure hardware. A change to the records, merging or sync messages in `Sources/MoneyJarCore` must be made in `android/core` too.
+
 Run `./scripts/check.sh` for the unit tests and the flow checks of both apps. The iPhone app's code is in `Sources/MoneyJarPhone`; the checks run it on the Mac, so they don't cover the camera, Face ID or anything else only an iPhone has. Add a folder path to also keep a picture of every screen.
 
-To release, push a version tag, for example `git tag v1.5.0 && git push origin v1.5.0`. GitHub Actions runs the checks, builds an unsigned iPhone `.ipa` with that version, and publishes it as a release. The Mac DMG isn't built there; use `./scripts/package.sh`. To build without publishing, run the Release workflow from the Actions tab.
+To release, push a version tag, for example `git tag v1.5.0 && git push origin v1.5.0`. GitHub Actions runs the Android checks (without the ones that need a Mac), builds the APK with that version, and publishes it as a release. The Mac and iPhone apps aren't checked or built there; use `./scripts/check.sh`, `./scripts/package.sh` and `./scripts/package-ios.sh`. To build without publishing, run the Release workflow from the Actions tab.
+
+Releases need your signing key, so that Android accepts them as updates. Save it once as a repository secret: `base64 -i ~/.android/debug.keystore | gh secret set ANDROID_KEYSTORE`.

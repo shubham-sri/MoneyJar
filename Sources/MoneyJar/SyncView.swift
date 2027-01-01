@@ -10,37 +10,17 @@ struct SyncView: View {
     @ViewState private var choosing: SyncPeer?
 
     var body: some View {
-        Page(title: "iPhone", scrolls: false, hasAmounts: false) {} content: {
-        Form {
-            if store.peers.isEmpty {
-                Section("Connect your iPhone") {
-                    Text("See and add everything in MoneyJar from your iPhone. Changes go both ways over your own Wi-Fi, encrypted, without a server.")
-                    Button("Connect an iPhone") { connecting = true }.buttonStyle(.primary)
-                }
-            } else {
-                Section {
-                    ForEach(store.peers) { peer in
-                        LabeledContent {
-                            Button("Disconnect…") { toDisconnect = peer }
-                        } label: {
-                            Text(peer.name)
-                            Text(status(peer)).foregroundStyle(.secondary)
-                        }
-                        LabeledContent {
-                            Button("Choose EMIs…") { choosing = peer }.accessibilityLabel("Choose EMIs to hide on \(peer.name)")
-                        } label: {
-                            Text("EMIs on \(peer.name)")
-                            Text(emiStatus(peer)).foregroundStyle(.secondary)
-                        }
-                    }
-                    Button("Connect another iPhone…") { connecting = true }
-                } header: { Text("Connected") } footer: {
-                    Footnote("Syncing happens while MoneyJar is open and unlocked on both, on the same Wi-Fi. If the same record was changed on both, the later change is kept.\n\nHiding an EMI keeps it, its payments and its reminders off that iPhone's screens from its next sync. It still syncs, so its totals match this Mac's.")
+        Page(title: "Phone", hasAmounts: false) {
+            if !store.peers.isEmpty { Button("Connect another phone") { connecting = true }.buttonStyle(.secondary) }
+        } content: {
+            VStack(alignment: .leading, spacing: 16) {
+                if store.peers.isEmpty { start } else {
+                    ForEach(store.peers, content: card)
+                    Footnote("Syncing happens while MoneyJar is open and unlocked on both, on the same Wi-Fi. If the same record was changed on both, the later change is kept.\n\nYou can choose which EMIs a phone shows. The others, their payments and their reminders stay off its screens, but still count in its totals.")
+                        .font(.callout)
                 }
             }
-        }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
+            .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $connecting, onDismiss: store.endConnectionOffer) { ConnectSheet() }
         .sheet(item: $choosing) { HiddenEMIsSheet(peer: $0) }
@@ -50,10 +30,55 @@ struct SyncView: View {
         } message: { _ in Text("It can't sync any more. The data already on it stays there, locked by its own PIN.") }
     }
 
+    private var start: some View {
+        VStack(spacing: 0) {
+            ConnectPicture().frame(maxWidth: .infinity).padding(.vertical, 36).background(Theme.accent.opacity(0.09))
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Connect your phone").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    Text("See and add everything in MoneyJar from your iPhone or Android phone. Changes go both ways over your own Wi-Fi, encrypted, without a server.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(spacing: 12) {
+                    StepRow(1, "Install MoneyJar on the phone and join the same Wi-Fi as this Mac.")
+                    StepRow(2, "Choose a password or a one-time key here.")
+                    StepRow(3, "Scan the QR code with the phone.")
+                }
+                Button("Connect a phone") { connecting = true }.buttonStyle(.primary)
+            }
+            .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
+    }
+
+    private func card(_ peer: SyncPeer) -> some View {
+        Card {
+            HStack(spacing: 14) {
+                Image(systemName: "iphone").font(.system(size: 22)).foregroundStyle(Theme.accent)
+                    .frame(width: 44, height: 44).background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 11)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(peer.name).font(.headline)
+                    Text(status(peer)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                Button("Disconnect…") { toDisconnect = peer }.buttonStyle(.danger).accessibilityLabel("Disconnect \(peer.name)")
+            }
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("EMIs on this phone")
+                    Text(emiStatus(peer)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                Button("Choose EMIs…") { choosing = peer }.buttonStyle(.secondary).accessibilityLabel("Choose EMIs to show on \(peer.name)")
+            }
+        }
+    }
+
     private func emiStatus(_ peer: SyncPeer) -> String {
-        if peer.hiddenEMIs.all { return "All hidden" }
-        let loans = store.data.loans, hidden = loans.filter { peer.hiddenEMIs.hides($0.id) }.count
-        return hidden == 0 ? "All shown" : "\(hidden) of \(loans.count) hidden"
+        let loans = store.data.loans, shown = loans.filter { !peer.hiddenEMIs.hides($0.id) }.count
+        return peer.hiddenEMIs.all ? "None shown" : shown == loans.count ? "All shown" : "\(shown) of \(loans.count) shown"
     }
 
     private func status(_ peer: SyncPeer) -> String {
@@ -62,7 +87,7 @@ struct SyncView: View {
     }
 }
 
-/// Which EMIs one iPhone keeps off its screens.
+/// Which EMIs one phone shows. Stored the other way round, so that new EMIs show unless all are off.
 struct HiddenEMIsSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -79,20 +104,36 @@ struct HiddenEMIsSheet: View {
             store.setHiddenEMIs(hidden, for: peer.id)
             dismiss()
         }) {
-            Toggle("Hide all EMIs, including new ones", isOn: $hidden.all)
-            if !hidden.all {
-                Field(label: "Hide only these") {
+            ShowEMIsToggle(isOn: .init(get: { !hidden.all }, set: { hidden.all = !$0 }), detail: "Turn this off to keep every EMI off the phone, including ones you add later.")
+            if !hidden.all && !store.data.loans.isEmpty {
+                Field(label: "Show these") {
                     VStack(alignment: .leading, spacing: 10) {
-                        if store.data.loans.isEmpty { Text("You haven't added any EMIs.").foregroundStyle(.secondary) }
                         ForEach(store.data.loans) { loan in
-                            Toggle(isOn: .init(get: { hidden.loans.contains(loan.id) }, set: { if $0 { hidden.loans.insert(loan.id) } else { hidden.loans.remove(loan.id) } })) {
+                            Toggle(isOn: .init(get: { !hidden.loans.contains(loan.id) }, set: { if $0 { hidden.loans.remove(loan.id) } else { hidden.loans.insert(loan.id) } })) {
                                 Text(loan.name.isEmpty ? loan.provider : "\(loan.name), \(loan.provider)")
                             }
                         }
                     }
                 }
             }
-            Footnote("Hidden EMIs still count in that iPhone's totals. The change shows after its next sync.")
+            Footnote("The phone's totals still count every EMI, so they match this Mac. Changes show after its next sync.").font(.callout)
+        }
+    }
+}
+
+struct ShowEMIsToggle: View {
+    @Binding var isOn: Bool
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Show EMIs on this phone").fontWeight(.medium)
+                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            Toggle("Show EMIs on this phone", isOn: $isOn).toggleStyle(.switch).labelsHidden().accessibilityHint(detail)
         }
     }
 }
@@ -103,7 +144,8 @@ struct ConnectSheet: View {
     @ViewState private var method = PairingOffer.Method.password
     @ViewState private var password = ""
     @ViewState private var again = ""
-    @ViewState private var hidesEMIs = false
+    @ViewState private var showsEMIs = true
+    @ViewState private var copied: String?
 
     private var ready: Bool { method == .key || (password.count >= PairingOffer.minimumPassword && password == again) }
     private var problem: String? {
@@ -113,8 +155,9 @@ struct ConnectSheet: View {
 
     var body: some View {
         if let peer = store.justConnected {
-            SheetFrame(title: "\(peer.name) is connected", width: 440, buttons: SheetButtons(confirm: "Done", cancel: { dismiss() }) { dismiss() }) {
-                Text("It syncs whenever MoneyJar is open and unlocked on both.").foregroundStyle(.secondary)
+            SheetFrame(title: "\(peer.name) is connected", width: 440, buttons: SheetButtons(confirm: "Done", cancel: nil) { dismiss() }) {
+                ConnectPicture(connected: true).frame(maxWidth: .infinity).padding(.vertical, 24).background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
+                Footnote("It syncs whenever MoneyJar is open and unlocked on both, on the same Wi-Fi.")
             }
         } else if let offer = store.offer {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
@@ -124,48 +167,73 @@ struct ConnectSheet: View {
     }
 
     private var choose: some View {
-        SheetFrame(title: "Connect an iPhone", width: 440, buttons: SheetButtons(confirm: "Show QR code", disabled: !ready, cancel: { dismiss() }) { start() }) {
-            Field(label: "Approve the iPhone with") {
-                Picker("Approve the iPhone with", selection: $method) {
-                    Text("A password").tag(PairingOffer.Method.password)
-                    Text("A one-time key").tag(PairingOffer.Method.key)
+        SheetFrame(title: "Connect a phone", width: 440, buttons: SheetButtons(confirm: "Show QR code", disabled: !ready, cancel: { dismiss() }) { start() }) {
+            Field(label: "Approve the phone with") {
+                HStack(spacing: 10) {
+                    MethodCard(symbol: "textformat.abc", title: "A password", detail: "You make one up", selected: method == .password) { method = .password }
+                    MethodCard(symbol: "key", title: "A one-time key", detail: "MoneyJar makes it", selected: method == .key) { method = .key }
                 }
-                .pickerStyle(.segmented).labelsHidden()
             }
             if method == .password {
                 Field(label: "Password") { TextBox(label: "Password", text: $password, prompt: "At least \(PairingOffer.minimumPassword) characters", secure: true) }
-                Field(label: "Type it again", hint: problem ?? "You'll type it once on the iPhone. It isn't your PIN.", isError: problem != nil) {
+                Field(label: "Type it again", hint: problem ?? "You'll type it once on the phone. It isn't your PIN.", isError: problem != nil) {
                     TextBox(label: "Type it again", text: $again, secure: true)
                 }
             } else {
-                Footnote("MoneyJar makes a key and shows it beside the QR code. You'll type it on the iPhone.")
+                Footnote("The key shows beside the QR code. You'll type it once on the phone.")
             }
-            Toggle("Hide all EMIs and their payments on this iPhone", isOn: $hidesEMIs)
+            ShowEMIsToggle(isOn: $showsEMIs, detail: "You can change this later, or pick single EMIs.")
         }
     }
 
     private func code(_ offer: PairingOffer, now: Date) -> some View {
-        SheetFrame(title: "Scan with your iPhone", width: 440, buttons: SheetButtons(confirm: "Copy code instead", disabled: store.link == nil, cancel: { dismiss() }) { copy(store.link?.text ?? "") }) {
-            VStack(spacing: 14) {
-                Text("In MoneyJar on your iPhone, open Settings, tap Connect to your Mac, and scan this.").foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Group {
-                    if let link = store.link, let qr = QRCode.image(for: link.text) {
-                        Image(nsImage: qr).interpolation(.none).resizable().accessibilityLabel("QR code to connect an iPhone")
-                    } else { ProgressView() }
-                }
-                .frame(width: 230, height: 230)
-                .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line) }
-                if offer.method == .key {
-                    HStack(spacing: 10) {
-                        Text(offer.secret).font(.title2.weight(.semibold).monospaced()).textSelection(.enabled)
-                        Button("Copy") { copy(offer.secret) }.buttonStyle(.textLink)
+        SheetFrame(title: "Scan with your phone", width: 620, buttons: SheetButtons(confirm: nil, cancel: { dismiss() }) {}) {
+            HStack(alignment: .top, spacing: 28) {
+                VStack(spacing: 12) {
+                    Group {
+                        if let link = store.link, let qr = QRCode.image(for: link.text) {
+                            Image(nsImage: qr).interpolation(.none).resizable().accessibilityLabel("QR code to connect a phone")
+                        } else { ProgressView() }
                     }
-                } else { Text("Then type the password you just chose.") }
-                let left = max(0, Int(offer.expires.timeIntervalSince(now)))
-                Text("Works once, for another \(left / 60):\(String(format: "%02d", left % 60))").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(width: 230, height: 230)
+                    .padding(14).background(.white, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line) }
+                    timeLeft(offer, now: now).frame(width: 258)
+                }
+                VStack(alignment: .leading, spacing: 18) {
+                    StepRow(1, "Open MoneyJar on your phone and go to Settings.")
+                    StepRow(2, "Tap Connect to your Mac and point the camera at this code.")
+                    StepRow(3) {
+                        if offer.method == .key {
+                            Text("Type this key on the phone.")
+                            Text(offer.secret).font(.title3.weight(.semibold).monospaced()).textSelection(.enabled).lineLimit(1).minimumScaleFactor(0.8)
+                                .padding(.horizontal, 12).frame(height: 42).background(Theme.well, in: RoundedRectangle(cornerRadius: 9))
+                                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line) }
+                            Button(copied == offer.secret ? "Key copied" : "Copy key") { copy(offer.secret) }.buttonStyle(.textLink)
+                        } else { Text("Type the password you just chose.") }
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Camera not working?").foregroundStyle(.secondary)
+                        Button(copied != nil && copied == store.link?.text ? "Code copied" : "Copy the code to paste on the phone") { copy(store.link?.text ?? "") }
+                            .buttonStyle(.textLink).disabled(store.link == nil)
+                    }
+                    .font(.callout)
+                }
+                .padding(.top, 4)
             }
-            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func timeLeft(_ offer: PairingOffer, now: Date) -> some View {
+        let left = max(0, offer.expires.timeIntervalSince(now)), seconds = Int(left)
+        return VStack(spacing: 6) {
+            GeometryReader { g in
+                Capsule().fill(Theme.line)
+                Capsule().fill(left < 60 ? Theme.spent : Theme.accent).frame(width: g.size.width * min(1, left / PairingOffer.lifetime))
+            }
+            .frame(height: 4).accessibilityHidden(true)
+            Text("Works once, for another \(seconds / 60):\(String(format: "%02d", seconds % 60))").font(.callout).foregroundStyle(.secondary).monospacedDigit()
         }
     }
 
@@ -178,11 +246,42 @@ struct ConnectSheet: View {
 
     private func start() {
         guard let offer = method == .key ? .key() : PairingOffer.password(password) else { return }
-        store.offerConnection(offer, hidesEMIs: hidesEMIs)
+        store.offerConnection(offer, hidesEMIs: !showsEMIs)
     }
 
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        copied = text
+    }
+}
+
+/// One of two ways to approve a phone.
+private struct MethodCard: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let selected: Bool
+    let action: () -> Void
+    @ViewState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).foregroundStyle(selected ? Theme.accent : Color.secondary).frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).fontWeight(.medium)
+                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(selected ? Theme.accent.opacity(0.1) : hovering ? Theme.well : Theme.card, in: RoundedRectangle(cornerRadius: 11))
+            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(selected ? Theme.accent : Theme.line, lineWidth: selected ? 2 : 1) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

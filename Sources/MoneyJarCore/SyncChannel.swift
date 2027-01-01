@@ -6,6 +6,7 @@ import Network
 struct ClientHello: Codable {
     /// Raised when records gain something an older app would drop. 2 added the accounting month, 3 recurring payments, 4 transfers between accounts,
     /// 5 the account a jar is kept in, 6 to 8 hiding EMIs on an iPhone, 9 opening balances.
+    /// The Android app has its own copy, SyncClient.PROTOCOL. Raise both together.
     static let current = 9
     var version = ClientHello.current
     /// The one-time token from the QR code, or this device's ID once connected.

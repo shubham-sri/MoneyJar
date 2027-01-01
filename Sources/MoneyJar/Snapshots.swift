@@ -218,6 +218,7 @@ enum Snapshots {
         guard let link = store.link, let offer = store.offer else { return check(false, "QR code is ready to scan") }
         check(true, "QR code is ready to scan")
         await shoot(ConnectSheet(), "connect-code", store, out, size: nil)
+        await shoot(ConnectSheet(), "connect-code-dark", store, out, size: nil, dark: true)
         var phone = SyncSnapshot(data: .starter())
         phone.data.expenses = [Expense(amount: 777_00, categoryID: phone.data.categories[0].id, note: "Added on the iPhone")]
         let device = UUID()

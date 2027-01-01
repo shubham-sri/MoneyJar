@@ -6,7 +6,7 @@ import SwiftUI
 struct OverviewView: View {
     @EnvironmentObject private var store: AppStore
 
-    private var isNew: Bool { store.data.expenses.isEmpty && store.data.incomes.isEmpty && store.data.entries.isEmpty && store.data.loans.isEmpty }
+    private var isNew: Bool { store.data.expenses.isEmpty && store.data.incomes.isEmpty && store.data.entries.isEmpty && store.data.loans.isEmpty && store.data.recurring.isEmpty }
 
     var body: some View {
         Page(title: "Overview") {
@@ -17,7 +17,9 @@ struct OverviewView: View {
             if isNew { GettingStarted() } else {
                 VStack(spacing: 16) {
                     MoneyFlowCard(month: store.data.totals(inMonthOf: store.month))
+                    if !store.data.accounts.isEmpty { AccountsLeftCard() }
                     if !store.data.loans.isEmpty { EMIMonthCard(month: store.month) }
+                    if !store.data.recurring.isEmpty { RecurringMonthCard(month: store.month) }
                     HStack(alignment: .top, spacing: 16) {
                         PaceCard()
                         categories.frame(width: 330)
@@ -39,7 +41,7 @@ struct OverviewView: View {
         return Card(title: "Where it went") {
             if all.isEmpty { Footnote("No spending in \(store.month.formatted(.dateTime.month(.wide))).") }
             BarList(items: Array(all.prefix(5)), color: Theme.spent, symbol: Theme.categoryIcon,
-                    help: { "\($0.amount * 100 / total)% of this month's spending. Click to see each expense." }) { store.showExpenses(category: $0.id) }
+                    help: { "\(Money.percent($0.amount * 100 / total)) of this month's spending. Click to see each expense." }) { store.showExpenses(category: $0.id) }
             if all.count > 5 { Button("See all \(all.count) categories") { store.section = .analytics }.buttonStyle(.textLink) }
         }
     }
@@ -58,7 +60,7 @@ struct OverviewView: View {
                             JarPicture(level: Double(saved) / Double(max(jar.goal, 1)), color: Theme.jar(jar.color)).frame(height: 104)
                             VStack(spacing: 1) {
                                 Text(jar.name).fontWeight(.medium).lineLimit(1)
-                                Text("\(saved * 100 / max(jar.goal, 1))% full").font(.callout).foregroundStyle(.secondary)
+                                AmountText("\(Money.percent(saved * 100 / max(jar.goal, 1))) full").font(.callout).foregroundStyle(.secondary)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -82,7 +84,7 @@ struct OverviewView: View {
                             Text(e.date.formatted(.dateTime.day().month())).font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(Money.format(e.amount)).fontWeight(.medium).monospacedDigit()
+                        AmountText(Money.format(e.amount)).fontWeight(.medium).monospacedDigit()
                     }
                     .contentShape(Rectangle())
                 }
@@ -99,17 +101,17 @@ struct MoneyFlowCard: View {
 
     var body: some View {
         let totals = store.data.totalsTillNow()
-        let hasIncome = totals.received > 0
-        let scale = Double(max(totals.received, totals.spent + max(totals.inJars, 0), 1))
+        let had = totals.opening + totals.received, hasIncome = had > 0
+        let scale = Double(max(had, totals.spent + max(totals.inJars, 0), 1))
         Card {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(!hasIncome ? "Spent till now" : totals.left >= 0 ? "Left over" : "Over by").foregroundStyle(.secondary)
-                    Text(Money.format(hasIncome ? abs(totals.left) : totals.spent)).font(.system(size: 42, weight: .bold)).monospacedDigit()
+                    AmountText(Money.format(hasIncome ? abs(totals.left) : totals.spent)).font(.system(size: 42, weight: .bold)).monospacedDigit()
                 }
                 Spacer()
                 if hasIncome {
-                    Text(totals.left >= 0 ? "You've spent \(totals.spent * 100 / totals.received)% of what you received"
+                    AmountText(totals.left >= 0 ? "You've spent \(Money.percent(totals.spent * 100 / had)) of what you \(totals.opening > 0 ? "had" : "received")"
                          : "More went out than came in").foregroundStyle(.secondary)
                 } else {
                     Button("Add what you received to see what's left") { store.composer = .new(.income) }.buttonStyle(.textLink)
@@ -127,13 +129,14 @@ struct MoneyFlowCard: View {
             .frame(height: 18)
             .accessibilityHidden(true)
             HStack(alignment: .top) {
+                if totals.opening > 0 { figure("Opening balance", totals.opening, nil) }
                 figure("Received till now", totals.received, nil)
                 figure("Spent till now", totals.spent, Theme.spent)
                 figure("In jars now", totals.inJars, Theme.saved)
                 figure("Left over", totals.left, Theme.left)
             }
             Divider()
-            Text("In \(month.month.formatted(.dateTime.month(.wide))): received \(Money.format(month.received)), spent \(Money.format(month.spent)), \(month.saved < 0 ? "took \(Money.format(-month.saved)) from jars" : "put \(Money.format(month.saved)) in jars").")
+            AmountText("In \(month.month.formatted(.dateTime.month(.wide))): received \(Money.format(month.received)), spent \(Money.format(month.spent)), \(month.saved < 0 ? "took \(Money.format(-month.saved)) from jars" : "put \(Money.format(month.saved)) in jars").")
                 .foregroundStyle(.secondary)
         }
     }
@@ -148,10 +151,32 @@ struct MoneyFlowCard: View {
                 if let color { RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 10) }
                 Text(label).foregroundStyle(.secondary)
             }
-            Text(Money.format(amount)).font(.title3.weight(.semibold)).monospacedDigit()
+            AmountText(Money.format(amount)).font(.title3.weight(.semibold)).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What's in each account, with the jars kept there.
+struct AccountsLeftCard: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        Card(title: "Left in each account", detail: "From everything you've recorded till now, including jars kept there. If one doesn't match your bank, set its opening balance in Accounts.") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16, alignment: .leading)], alignment: .leading, spacing: 14) {
+                ForEach(store.data.leftByAccount()) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).foregroundStyle(.secondary).lineLimit(1)
+                        AmountText(Money.format(item.amount)).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(item.amount < 0 ? Theme.spent : .primary)
+                        let held = store.data.inJars(keptIn: item.id)
+                        if held > 0 { AmountText("includes \(Money.format(held)) in jars").font(.callout).foregroundStyle(.secondary).monospacedDigit() }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            Button("See all accounts") { store.section = .accounts }.buttonStyle(.textLink)
+        }
     }
 }
 
@@ -202,6 +227,7 @@ struct PaceCard: View {
             .chartYAxis { moneyAxis() }
             .chartXSelection(value: $hoverDay)
             .frame(minHeight: 200)
+            .accessibilityHidden(!store.revealed)
             .accessibilityLabel("Running total of spending in \(nowName) compared with \(beforeName)")
         }
     }
@@ -215,6 +241,7 @@ struct PaceCard: View {
 }
 
 struct LegendValue: View {
+    @EnvironmentObject private var store: AppStore
     let name: String
     let value: Paise?
     let color: Color
@@ -223,7 +250,7 @@ struct LegendValue: View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 10)
             Text(name).foregroundStyle(.secondary)
-            Text(value.map(Money.format) ?? "–").fontWeight(.medium).monospacedDigit()
+            AmountText(value.map(Money.format) ?? "–").fontWeight(.medium).monospacedDigit()
         }
         .lineLimit(1)
     }
@@ -233,7 +260,7 @@ struct LegendValue: View {
 func moneyAxis() -> some AxisContent {
     AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
         AxisGridLine(stroke: .init(lineWidth: 1)).foregroundStyle(Theme.line)
-        AxisValueLabel { if let rupees = value.as(Double.self) { Text(Money.compact(Paise(rupees * 100))) } }
+        AxisValueLabel { if let rupees = value.as(Double.self) { AmountText(Money.compact(Paise(rupees * 100))) } }
     }
 }
 

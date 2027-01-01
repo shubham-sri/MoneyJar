@@ -21,7 +21,7 @@ final class AppStore: VaultStore {
     private var server: SyncServer!
 
     enum Section: String, CaseIterable, Identifiable {
-        case overview = "Overview", transactions = "Transactions", jars = "Jars", emis = "EMIs", analytics = "Analytics"
+        case overview = "Overview", transactions = "Transactions", jars = "Jars", emis = "EMIs", recurring = "Recurring", analytics = "Analytics"
         case accounts = "Accounts", sync = "iPhone", backup = "Backup", settings = "Settings"
         var id: String { rawValue }
         var symbol: String {
@@ -30,6 +30,7 @@ final class AppStore: VaultStore {
             case .transactions: "list.bullet.rectangle"
             case .jars: "shippingbox"
             case .emis: "calendar.badge.clock"
+            case .recurring: "repeat"
             case .analytics: "chart.bar"
             case .accounts: "building.columns"
             case .sync: "iphone"
@@ -115,7 +116,9 @@ final class AppStore: VaultStore {
 
     // MARK: iPhone
 
-    func offerConnection(_ offer: PairingOffer) {
+    func offerConnection(_ offer: PairingOffer, hidesEMIs: Bool = false) {
+        var offer = offer
+        offer.hidesEMIs = hidesEMIs
         justConnected = nil
         server.start()
         server.begin(offer)

@@ -3,14 +3,14 @@ import MoneyJarCore
 import MoneyJarUI
 import SwiftUI
 
-extension EMI {
+extension DueItem {
     var statusText: String {
         let days = daysLeft()
         switch status() {
         case .paid: return "Paid"
         case .overdue: return days == -1 ? "1 day late" : "\(-days) days late"
         case .dueSoon: return days == 0 ? "Due today" : days == 1 ? "Due tomorrow" : "Due in \(days) days"
-        case .upcoming: return "Due \(instalment.due.formatted(.dateTime.day().month()))"
+        case .upcoming: return "Due \(due.formatted(.dateTime.day().month()))"
         }
     }
 
@@ -33,12 +33,12 @@ extension EMI {
     }
 }
 
-struct EMIStatusLabel: View {
-    let emi: EMI
+struct DueStatusLabel: View {
+    let item: any DueItem
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: emi.statusSymbol).foregroundStyle(emi.statusColor)
-            Text(emi.statusText)
+            Image(systemName: item.statusSymbol).foregroundStyle(item.statusColor)
+            Text(item.statusText)
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)
@@ -122,7 +122,7 @@ struct Figure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).foregroundStyle(.secondary)
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            AmountText(value).font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -148,7 +148,7 @@ struct LoanCard: View {
                                 .foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
-                        Text(Money.format((next?.instalment ?? emis.last?.instalment)?.amount ?? loan.emi)).font(.title3.weight(.semibold)).monospacedDigit()
+                        AmountText(Money.format((next?.instalment ?? emis.last?.instalment)?.amount ?? loan.emi)).font(.title3.weight(.semibold)).monospacedDigit()
                     }
                     if let next { PrincipalInterest(principal: next.instalment.principal, interest: next.instalment.interest) }
                     VStack(alignment: .leading, spacing: 6) {
@@ -162,7 +162,7 @@ struct LoanCard: View {
                         HStack {
                             Text("\(paid) of \(emis.count) paid")
                             Spacer()
-                            Text("\(Money.format(store.data.outstanding(for: loan))) principal left").monospacedDigit()
+                            AmountText("\(Money.format(store.data.outstanding(for: loan))) principal left").monospacedDigit()
                         }
                         .font(.callout).foregroundStyle(.secondary)
                     }
@@ -173,7 +173,7 @@ struct LoanCard: View {
             Divider()
             HStack {
                 if let next {
-                    EMIStatusLabel(emi: next)
+                    DueStatusLabel(item: next)
                     Spacer()
                     Button("Mark as paid") { pay(next) }.buttonStyle(.secondary)
                 } else {
@@ -225,12 +225,12 @@ struct EMIMonthCard: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(emi.loan.title).fontWeight(.medium).lineLimit(1)
-                        Text("Principal \(Money.format(emi.instalment.principal)), interest \(Money.format(emi.instalment.interest))")
+                        AmountText("Principal \(Money.format(emi.instalment.principal)), interest \(Money.format(emi.instalment.interest))")
                             .font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                     }
                     Spacer()
-                    EMIStatusLabel(emi: emi).font(.callout)
-                    Text(Money.format(emi.instalment.amount)).fontWeight(.semibold).monospacedDigit().frame(width: 110, alignment: .trailing)
+                    DueStatusLabel(item: emi).font(.callout)
+                    AmountText(Money.format(emi.instalment.amount)).fontWeight(.semibold).monospacedDigit().frame(width: 110, alignment: .trailing)
                 }
                 .contentShape(Rectangle())
             }
@@ -269,7 +269,7 @@ struct LoanDetail: View {
                         Figure(label: "Paid", value: "\(emis.filter(\.isPaid).count) of \(emis.count)")
                     }
                     Divider()
-                    Text(terms(emis)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    AmountText(terms(emis)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 chart(emis)
                 schedule(emis)
@@ -323,6 +323,7 @@ struct LoanDetail: View {
             .chartYAxis { moneyAxis() }
             .chartXSelection(value: $hovered)
             .frame(height: 200)
+            .accessibilityHidden(!store.revealed)
             .accessibilityLabel("Principal and interest over the life of the loan. The schedule below has every amount.")
         }
     }
@@ -338,13 +339,13 @@ struct LoanDetail: View {
                     columns("\(i.number)", i.due.formatted(.dateTime.day().month().year()), Money.format(i.amount), Money.format(i.principal),
                             Money.format(i.interest), Money.format(i.balance)) {
                         if let payment = emi.payment {
-                            Button { store.composer = .expense(payment) } label: { EMIStatusLabel(emi: emi) }.buttonStyle(.plain).help("Open the transaction")
+                            Button { store.composer = .expense(payment) } label: { DueStatusLabel(item: emi) }.buttonStyle(.plain).help("Open the transaction")
                         } else if emi.isPaid {
-                            EMIStatusLabel(emi: emi).help("Paid before you added this loan")
+                            DueStatusLabel(item: emi).help("Paid before you added this loan")
                         } else if emi.status() == .upcoming {
                             Button("Mark as paid") { paying = emi }.buttonStyle(.textLink)
                         } else {
-                            Button { paying = emi } label: { EMIStatusLabel(emi: emi) }.buttonStyle(.plain).help("Mark as paid")
+                            Button { paying = emi } label: { DueStatusLabel(item: emi) }.buttonStyle(.plain).help("Mark as paid")
                         }
                     }
                     .frame(height: 38)
@@ -357,7 +358,7 @@ struct LoanDetail: View {
         HStack(spacing: 10) {
             Text(number).frame(width: 34, alignment: .leading)
             Text(due).frame(width: 100, alignment: .leading)
-            ForEach(Array(amounts.enumerated()), id: \.offset) { Text($0.element).frame(maxWidth: .infinity, alignment: .trailing) }
+            ForEach(Array(amounts.enumerated()), id: \.offset) { AmountText($0.element).frame(maxWidth: .infinity, alignment: .trailing) }
             status().frame(width: 122, alignment: .leading).padding(.leading, 14)
         }
         .monospacedDigit().lineLimit(1)

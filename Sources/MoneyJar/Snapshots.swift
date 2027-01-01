@@ -19,7 +19,7 @@ enum Snapshots {
         check(store.phase == .setup, "first launch asks for setup")
         await shoot(RootView(), "setup", store, out)
         await store.setUp(pin: "482913", touchID: false)
-        check(store.phase == .unlocked, "setup unlocks")
+        check(store.phase == .unlocked && store.revealed, "setup unlocks, with nothing to hide yet")
         await shoot(MainView(), "overview-empty", store, out)
 
         if AppStore.touchIDAvailable {
@@ -34,8 +34,33 @@ enum Snapshots {
         await shoot(RootView(), "locked", store, out)
         check(await store.unlock(pin: "111222") != nil && store.phase == .locked, "wrong PIN refused")
         check(await store.unlock(pin: "482913") == nil && store.data.jars.count == 4, "right PIN restores data")
+        check(!store.revealed, "amounts are hidden after unlocking")
+        await shoot(MainView(), "hidden", store, out)
+        store.openJar(store.data.jars[0].id)
+        await shoot(MainView(), "hidden-jar", store, out)
+        store.openJarID = nil
+        store.section = .transactions
+        await shoot(MainView(), "hidden-transactions", store, out)
+        store.section = .analytics
+        await shoot(MainView(), "hidden-analytics", store, out, size: .init(width: 1200, height: 1330))
+        await shoot(TransactionEditor(.expense(store.data.expenses[0])), "hidden-expense-editor", store, out, size: nil)
+        await shoot(JarEditor(jar: store.data.jars[0]), "hidden-jar-editor", store, out, size: nil)
+        check(Money.format(1_234_00) == "₹••••" && Money.exact(1_234_00) == "₹1,234", "hidden amounts are dots")
+        await shoot(RevealPINSheet(store: store), "reveal-pin", store, out, size: nil)
+        check(await store.reveal(pin: "111222") != nil && !store.revealed && store.limiter.failures == 1, "a wrong PIN doesn't show amounts, and counts as a try")
+        check(await store.reveal(pin: "482913") == nil && store.revealed && store.limiter.failures == 0 && Money.format(1_234_00) == "₹1,234", "the right PIN shows amounts")
 
-        for section in [AppStore.Section.overview, .analytics, .transactions, .jars, .emis, .accounts] {
+        for section in [AppStore.Section.overview, .analytics, .transactions, .jars, .emis, .recurring, .accounts] {
+            store.section = section
+            check(await eyeWorks(MainView(), store, pin: "482913"), "the eye changes every amount on \(section.rawValue)")
+        }
+        store.openJar(store.data.jars[0].id)
+        check(await eyeWorks(MainView(), store, pin: "482913"), "the eye changes every amount in a jar")
+        store.openLoan(store.data.loans[0].id)
+        check(await eyeWorks(MainView(), store, pin: "482913"), "the eye changes every amount in an EMI")
+        store.openJarID = nil
+        store.openLoanID = nil
+        for section in [AppStore.Section.overview, .analytics, .transactions, .jars, .emis, .recurring, .accounts] {
             store.section = section
             await shoot(MainView(), section.rawValue.lowercased(), store, out, size: .init(width: 1200, height: section == .analytics ? 1330 : 860))
         }
@@ -52,10 +77,21 @@ enum Snapshots {
         await shoot(PutMoneySheet(jar: jar), "put-money", store, out, size: nil)
         await shoot(PutMoneySheet(jar: jar, startAtQR: true), "put-money-qr", store, out, size: nil)
         await shoot(PutMoneySheet(jar: store.data.jars[2]), "put-money-no-upi", store, out, size: nil)
+        await shoot(TakeOutSheet(jar: jar, available: 1_000_00), "take-out", store, out, size: nil)
         await shoot(JarEditor(jar: jar), "jar-editor", store, out, size: nil)
         await shoot(AccountEditor(account: store.data.accounts[0]), "account-editor", store, out, size: nil)
         await shoot(TransactionEditor(.expense(store.data.expenses[0])), "expense-editor", store, out, size: nil)
         await shoot(TransactionEditor(.new(.income)), "income-editor", store, out, size: nil)
+        var early = store.data.incomes[0]
+        early.accountingShift = 1
+        await shoot(TransactionEditor(.income(early)), "income-accounting-month", store, out, size: nil)
+        await shoot(RecurringEditor(item: nil), "recurring-new", store, out, size: nil)
+        await shoot(RecurringEditor(item: store.data.nextDue(for: store.data.recurring[1])), "recurring-editor", store, out, size: nil)
+        await shoot(PayRecurringSheet(item: store.data.nextDue(for: store.data.recurring[1])), "recurring-pay", store, out, size: nil)
+        await shoot(TransferEditor(transfer: store.data.transfers[0]), "transfer-editor", store, out, size: nil)
+        await shoot(JarEntryEditor(entry: store.data.entries[0]), "jar-entry-editor", store, out, size: nil)
+        store.section = .transactions
+        await shoot(MainView(), "transactions-narrow", store, out, size: .init(width: 1020, height: 700))
         let loans = store.data.loans
         store.openLoan(loans[0].id)
         await shoot(MainView(), "loan-detail", store, out, size: .init(width: 1200, height: 1000))
@@ -73,6 +109,7 @@ enum Snapshots {
         store.update { $0.payEMI(due, amount: due.instalment.amount, date: Date(), accountID: due.loan.accountID, reference: "7731") }
         store.lock()
         _ = await store.unlock(pin: "482913")
+        _ = await store.reveal(pin: "482913")
         check(store.data.expenses.count == count + 1 && store.data.nextEMI(for: loans[1])?.instalment.number == due.instalment.number + 1,
               "paid EMI is in transactions after unlocking again")
         check(store.data.expenses.last.map { store.data.categoryName($0.categoryID) } == "EMI", "paid EMI is spent under the EMI category")
@@ -112,6 +149,65 @@ enum Snapshots {
         check(true, "reached the end")
     }
 
+    /// Hides and shows amounts on a page that's already open, and compares it with freshly opened ones.
+    private static func eyeWorks<V: View>(_ view: V, _ store: AppStore, pin: String) async -> Bool {
+        func open() -> NSWindow {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view.environmentObject(store).tint(Theme.accent).frame(width: 1200, height: 1400)))
+            window.ignoresMouseEvents = true // macOS may keep it partly on screen, where it would catch real clicks.
+            window.setFrameOrigin(.init(x: -5000, y: -5000))
+            window.orderBack(nil)
+            return window
+        }
+        func textFields(in view: NSView) -> [NSView] { view is NSTextField ? [view] : view.subviews.flatMap(textFields) }
+        func picture(_ window: NSWindow) async -> Data? {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard let content = window.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return nil }
+            content.cacheDisplay(in: content.bounds, to: rep)
+            // The system changes the grey of an empty text field's prompt by itself, so text fields are left out.
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSColor.black.setFill()
+            for field in textFields(in: content) {
+                var frame = field.convert(field.bounds, to: content)
+                if content.isFlipped { frame.origin.y = content.bounds.height - frame.maxY }
+                frame.fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            return rep.tiffRepresentation
+        }
+        /// Gives a busy computer up to 5 seconds to redraw. A page that never updates still fails.
+        func picture(_ window: NSWindow, expecting expected: Data?) async -> Data? {
+            var latest = await picture(window)
+            for _ in 0..<6 where latest != expected { latest = await picture(window) }
+            return latest
+        }
+        /// The first picture of a new window, once it has stopped changing.
+        func settled(_ window: NSWindow) async -> Data? {
+            let first = await picture(window)
+            var last = first
+            for _ in 0..<6 {
+                let next = await picture(window)
+                if next == last { return next }
+                last = next
+            }
+            return last
+        }
+        store.hide()
+        let window = open()
+        let hidden = await settled(window)
+        _ = await store.reveal(pin: pin)
+        var shown = await picture(window)
+        let other = open()
+        let fresh = await settled(other)
+        if shown != fresh { shown = await picture(window, expecting: fresh) }
+        store.hide()
+        let again = await picture(window, expecting: hidden), openedShown = await picture(other, expecting: hidden)
+        window.close()
+        other.close()
+        _ = await store.reveal(pin: pin)
+        return hidden != nil && hidden != shown && shown == fresh && again == hidden && openedShown == hidden
+    }
+
     /// Acts as an iPhone against the real Mac store, over the network.
     private static func checkSync(_ store: AppStore, _ out: URL, _ check: (Bool, String) -> Void) async {
         store.section = .sync
@@ -130,7 +226,7 @@ enum Snapshots {
             check(store.peers.count == 1 && store.offer == nil, "iPhone connects with the key")
             await shoot(ConnectSheet(), "connected", store, out, size: nil)
             let before = store.data
-            phone = try await SyncClient.sync(phone, with: peer, device: device) ?? phone
+            phone = try await SyncClient.sync(phone, with: peer, device: device).snapshot ?? phone
             check(phone.data.jars == before.jars && phone.data.loans == before.loans && phone.data.expenses.count == before.expenses.count + 1, "iPhone gets the Mac's data")
             check(store.data.expenses.contains { $0.note == "Added on the iPhone" && store.data.categoryName($0.categoryID) == "Groceries" }
                 && store.data.categories.count == before.categories.count, "Mac gets the iPhone's data without doubling categories")
@@ -139,10 +235,17 @@ enum Snapshots {
             do { _ = try await SyncClient.sync(phone, with: peer, device: device) } catch { refused = true }
             check(refused, "locked Mac doesn't answer")
             _ = await store.unlock(pin: "482913")
+            _ = await store.reveal(pin: "482913")
             try? await Task.sleep(for: .milliseconds(500))
             check(store.peers.count == 1 && store.snapshot.digest == phone.digest, "connection and data survive locking")
             store.section = .sync
             await shoot(MainView(), "iphone", store, out)
+            store.setHiddenEMIs(.init(loans: [store.data.loans[0].id]), for: store.peers[0].id)
+            let full = store.data, answer = try await SyncClient.sync(phone, with: peer, device: device)
+            check(answer.hidden == store.peers[0].hiddenEMIs && answer.hidden.hides(full.loans[0].id) && !answer.hidden.hides(full.loans[1].id) && answer.snapshot == nil && store.data == full && phone.data.loans == full.loans && !full.loans.isEmpty,
+                  "the iPhone is told which EMI to hide and still has it")
+            await shoot(MainView(), "iphone-hidden", store, out)
+            await shoot(HiddenEMIsSheet(peer: store.peers[0]), "iphone-hidden-choose", store, out, size: nil)
             store.disconnect(store.peers[0])
         } catch { check(false, "sync: \(error)") }
     }
@@ -162,11 +265,12 @@ enum Snapshots {
         d.entries.append(JarEntry(jarID: d.jars[1].id, amount: 1_84_000_00, kind: .custom, date: ago(1)))
         d.entries.append(JarEntry(jarID: d.jars[2].id, amount: 12_499_50, kind: .custom, date: ago(1)))
         d.entries.append(JarEntry(jarID: d.jars[3].id, amount: 15_000_00, kind: .custom, date: ago(0)))
-        d.accounts = [Account(title: "Salary account", bank: "HDFC Bank", last4: "4821"), Account(title: "Savings", bank: "ICICI Bank", last4: "0937"),
+        d.accounts = [Account(title: "Salary account", bank: "HDFC Bank", last4: "4821", opening: 40_000_00), Account(title: "Savings", bank: "ICICI Bank", last4: "0937"),
                       Account(title: "Wallet cash", bank: "Cash")]
         let ids = d.accounts.map(\.id)
         for i in d.entries.indices where d.entries[i].kind != .withdrawal { d.entries[i].accountID = ids[i % 2] }
         d.jars[0].accountID = ids[0]
+        for i in 0..<2 { d.jars[i].bankID = ids[1] }
         for m in 0..<6 {
             let start = Calendar.current.dateInterval(of: .month, for: ago(m))!.start
             func on(_ day: Int) -> Date { start.addingTimeInterval(Double(day - 1) * 86400 + 36000) }
@@ -191,6 +295,14 @@ enum Snapshots {
         d.loans = [home, bike, phone]
         d.payEMI(d.nextEMI(for: home)!, amount: home.emi, date: ago(0, 6), accountID: ids[0], reference: "3390")
         d.incomes.removeAll { $0.date > Date() }
+        d.transfers = [Transfer(amount: 40_000_00, date: ago(0), fromID: ids[0], toID: ids[1], reference: "6120"),
+                       Transfer(amount: 5_000_00, date: ago(0), fromID: ids[0], toID: ids[2], note: "ATM")]
+        func soon(_ days: Int) -> Date { Calendar.current.date(byAdding: .day, value: days, to: Date())! }
+        d.recurring = [Recurring(name: "Rent", amount: 22_000_00, firstDue: soon(0), categoryID: d.categories[2].id, accountID: ids[0]),
+                       Recurring(name: "Cook", amount: 6_000_00, firstDue: soon(1), remindDays: 0, accountID: ids[2]),
+                       Recurring(name: "Milk", amount: 420_00, every: .week, firstDue: soon(-1), categoryID: d.categories[0].id),
+                       Recurring(name: "Health insurance", amount: 18_500_00, every: .year, firstDue: soon(40), remindDays: 7, categoryID: d.categories[6].id)]
+        d.payRecurring(d.nextDue(for: d.recurring[0]), amount: 22_000_00, date: Date(), accountID: ids[0], reference: nil)
     }
 
     private static var menuTitles: [String] = []
@@ -206,6 +318,7 @@ enum Snapshots {
         if size != nil { window.styleMask.insert(.fullSizeContentView); window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden }
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setContentSize(size ?? host.view.fittingSize)
+        window.ignoresMouseEvents = true // macOS may keep it partly on screen, where it would catch real clicks.
         window.setFrameOrigin(.init(x: -5000, y: -5000))
         window.orderBack(nil)
         try? await Task.sleep(for: .milliseconds(900))

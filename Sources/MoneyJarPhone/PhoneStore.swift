@@ -12,11 +12,43 @@ public final class PhoneStore: VaultStore {
     @Published private(set) var syncStatus = SyncStatus.idle
     /// Records changed by the last sync that brought anything.
     @Published private(set) var received = 0
+    @Published var tab = Tab.overview
+    /// A form opened by `QuickAdd`, over whichever tab is showing.
+    @Published var quickAdd: Composer?
+    enum Tab { case overview, transactions, jars, payments, settings }
+    let reminders: Reminders
     private var syncAgain = false
     private var pendingSync: Task<Void, Never>?
 
+    public override init(folder: URL? = nil) {
+        // Checks run against a temporary folder and must not schedule anything.
+        reminders = Reminders(active: folder == nil)
+        super.init(folder: folder)
+    }
+
+    public override func didUnlock() { scheduleReminders() }
+    public override func didStartOver() { reminders.schedule(for: AppData()) }
+
+    func askForReminders() {
+        let data = shown, reminders = reminders
+        Task { await reminders.ask(thenSchedule: data) }
+    }
+
     /// The iPhone connects to one Mac.
     var mac: SyncPeer? { peers.first }
+
+    /// The expenses to list. Totals still count the ones left out.
+    func listed(_ expenses: [Expense]) -> [Expense] {
+        expenses.filter { e in e.emi.map { !hiddenEMIs.hides($0.loanID) } ?? true }
+    }
+
+    func scheduleReminders() { reminders.schedule(for: shown) }
+    /// The data without hidden EMIs, for everything that shows EMIs.
+    var shown: AppData {
+        var shown = data
+        shown.loans.removeAll { hiddenEMIs.hides($0.id) }
+        return shown
+    }
 
     static var deviceName: String {
         #if os(iOS)
@@ -35,6 +67,7 @@ public final class PhoneStore: VaultStore {
 
     /// A moment's wait, so several quick changes go together.
     public override func dataChanged(bySync: Bool) {
+        scheduleReminders()
         guard !bySync, mac != nil else { return }
         pendingSync?.cancel()
         pendingSync = Task {
@@ -75,13 +108,17 @@ public final class PhoneStore: VaultStore {
                 let answer = try await SyncClient.sync(sent, with: mac, device: device)
                 guard phase == .unlocked else { return }
                 guard isCurrent else { syncAgain = true; continue }
-                if let answer {
-                    let changes = SyncSnapshot.changeCount(sent.data, answer.data)
+                if answer.hidden != hiddenEMIs {
+                    setHiddenEMIsHere(answer.hidden)
+                    scheduleReminders()
+                }
+                if let theirs = answer.snapshot {
                     // Something may have been added here while waiting; merging keeps it, and sends it next.
-                    let result = snapshot.merged(with: answer)
+                    let result = snapshot.merged(with: theirs)
+                    let changes = SyncSnapshot.changeCount(sent.data, theirs.data)
                     guard saveSynced(result, with: mac.id) else { syncStatus = .failed("The changes weren't saved."); return }
                     if changes > 0 { received = changes }
-                    if result.digest != answer.digest { syncAgain = true }
+                    if result.digest != theirs.digest { syncAgain = true }
                 }
                 syncStatus = .synced(Date())
             } catch {

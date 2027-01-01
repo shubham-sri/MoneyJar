@@ -10,6 +10,11 @@ public struct Stamp: Codable, Equatable {
     public var replacedBy: UUID?
 
     static let unknown = Stamp(time: 0)
+
+    /// Which of two deletions to keep. At the same moment, the one naming a replacement wins, so both devices keep the same one.
+    func wins(over other: Stamp) -> Bool {
+        (time, replacedBy?.uuidString ?? "") > (other.time, other.replacedBy?.uuidString ?? "")
+    }
 }
 
 /// Everything one device sends another.
@@ -58,7 +63,8 @@ public struct SyncSnapshot: Codable, Equatable {
         Self.joinSameNames(&next.categories, &replaced)
         Self.joinSameNames(&next.incomeSources, &replaced)
 
-        let live = Set(next.jars.map(\.id) + next.accounts.map(\.id) + next.categories.map(\.id) + next.incomeSources.map(\.id) + next.loans.map(\.id))
+        let live = Set(next.jars.map(\.id) + next.accounts.map(\.id) + next.categories.map(\.id) + next.incomeSources.map(\.id) + next.loans.map(\.id)
+            + next.recurring.map(\.id))
         func resolve(_ id: UUID?) -> UUID? {
             var id = id
             for _ in 0..<8 {
@@ -70,22 +76,35 @@ public struct SyncSnapshot: Codable, Equatable {
         }
         next.entries.removeAll { !live.contains($0.jarID) }
         for i in next.entries.indices { next.entries[i].accountID = resolve(next.entries[i].accountID) }
-        for i in next.jars.indices { next.jars[i].accountID = resolve(next.jars[i].accountID) }
+        for i in next.jars.indices {
+            next.jars[i].accountID = resolve(next.jars[i].accountID)
+            next.jars[i].bankID = resolve(next.jars[i].bankID)
+        }
         for i in next.loans.indices { next.loans[i].accountID = resolve(next.loans[i].accountID) }
+        for i in next.transfers.indices {
+            next.transfers[i].fromID = resolve(next.transfers[i].fromID)
+            next.transfers[i].toID = resolve(next.transfers[i].toID)
+        }
+        for i in next.recurring.indices {
+            next.recurring[i].accountID = resolve(next.recurring[i].accountID)
+            next.recurring[i].categoryID = resolve(next.recurring[i].categoryID)
+        }
         for i in next.incomes.indices {
             next.incomes[i].accountID = resolve(next.incomes[i].accountID)
             next.incomes[i].sourceID = resolve(next.incomes[i].sourceID)
         }
-        // An EMI marked as paid on both devices: one payment keeps the EMI, the other stays as an ordinary expense.
-        var payment: [EMILink: UUID] = [:]
+        // Something marked as paid on both devices: one payment keeps the link, the other stays as an ordinary expense.
+        var payment: [AnyHashable: UUID] = [:]
         for expense in next.expenses {
-            guard let link = expense.emi else { continue }
-            payment[link] = payment[link].map { $0.uuidString < expense.id.uuidString ? $0 : expense.id } ?? expense.id
+            for link in [expense.emi.map(AnyHashable.init), expense.recurring.map(AnyHashable.init)].compactMap({ $0 }) {
+                payment[link] = payment[link].map { $0.uuidString < expense.id.uuidString ? $0 : expense.id } ?? expense.id
+            }
         }
         for i in next.expenses.indices {
             next.expenses[i].accountID = resolve(next.expenses[i].accountID)
             next.expenses[i].categoryID = resolve(next.expenses[i].categoryID)
             if let link = next.expenses[i].emi, !live.contains(link.loanID) || payment[link] != next.expenses[i].id { next.expenses[i].emi = nil }
+            if let link = next.expenses[i].recurring, !live.contains(link.recurringID) || payment[link] != next.expenses[i].id { next.expenses[i].recurring = nil }
         }
         guard next != data else { return }
         apply(next, now: now)
@@ -145,7 +164,7 @@ private struct RecordList {
 
     static let all = [
         make(\.jars), make(\.entries), make(\.expenses), make(\.incomes),
-        make(\.accounts), make(\.incomeSources), make(\.categories), make(\.loans),
+        make(\.accounts), make(\.incomeSources), make(\.categories), make(\.loans), make(\.recurring), make(\.transfers),
     ]
 
     private static func encode<T: Encodable>(_ value: T) -> Data {
@@ -189,7 +208,7 @@ private struct RecordList {
                     return stamp.deleted == true ? nil : (useMine ? mine[id] : theirs[id])
                 }
                 // Deletions of records that neither side holds any more.
-                for (key, stamp) in b.stamps where stamp.deleted == true && stamp.time > (result.stamps[key]?.time ?? -1) {
+                for (key, stamp) in b.stamps where stamp.deleted == true && stamp.wins(over: result.stamps[key] ?? Stamp(time: -1)) {
                     guard let id = UUID(uuidString: key), !seen.contains(id) else { continue }
                     result.stamps[key] = stamp
                 }

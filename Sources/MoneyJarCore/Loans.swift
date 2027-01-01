@@ -59,8 +59,28 @@ public struct Instalment: Identifiable, Equatable {
     public var id: Int { number }
 }
 
-public struct EMI: Identifiable, Equatable {
-    public enum Status: Equatable { case paid, overdue, dueSoon, upcoming }
+public enum DueStatus: Equatable { case paid, overdue, dueSoon, upcoming }
+
+/// Something to pay by a certain day: an EMI or a recurring payment.
+public protocol DueItem {
+    var due: Date { get }
+    var isPaid: Bool { get }
+}
+
+extension DueItem {
+    /// Whole days until it's due; negative once it's late.
+    public func daysLeft(from now: Date = Date(), calendar: Calendar = .current) -> Int {
+        calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: due)).day ?? 0
+    }
+
+    public func status(at now: Date = Date(), calendar: Calendar = .current) -> DueStatus {
+        if isPaid { return .paid }
+        let days = daysLeft(from: now, calendar: calendar)
+        return days < 0 ? .overdue : days <= Loan.reminderDays ? .dueSoon : .upcoming
+    }
+}
+
+public struct EMI: Identifiable, Equatable, DueItem {
     public let loan: Loan
     public let instalment: Instalment
     public let isPaid: Bool
@@ -68,17 +88,7 @@ public struct EMI: Identifiable, Equatable {
     public let payment: Expense?
     public var id: String { EMI.id(loan.id, instalment.number) }
     public static func id(_ loan: UUID, _ number: Int) -> String { "emi-\(loan.uuidString)-\(number)" }
-
-    /// Whole days until it's due; negative once it's late.
-    public func daysLeft(from now: Date = Date(), calendar: Calendar = .current) -> Int {
-        calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: instalment.due)).day ?? 0
-    }
-
-    public func status(at now: Date = Date(), calendar: Calendar = .current) -> Status {
-        if isPaid { return .paid }
-        let days = daysLeft(from: now, calendar: calendar)
-        return days < 0 ? .overdue : days <= Loan.reminderDays ? .dueSoon : .upcoming
-    }
+    public var due: Date { instalment.due }
 }
 
 extension Loan {
@@ -150,9 +160,15 @@ public struct EMIReminder: Equatable {
     public let title: String
     public let amount: Paise
     public let due: Date
+    public var isEMI = true
 }
 
 extension AppData {
+    /// 9 in the morning.
+    static func reminderTime(for due: Date, days: Int = Loan.reminderDays, calendar: Calendar) -> Date? {
+        calendar.date(byAdding: .day, value: -days, to: due).flatMap { calendar.date(bySettingHour: 9, minute: 0, second: 0, of: $0) }
+    }
+
     public func emis(for loan: Loan, calendar: Calendar = .current) -> [EMI] {
         let payments = Dictionary(expenses.compactMap { e in e.emi?.loanID == loan.id ? (e.emi!.number, e) : nil }, uniquingKeysWith: { first, _ in first })
         return loan.schedule(calendar: calendar).map {
@@ -183,8 +199,7 @@ extension AppData {
     /// Reminders for 9 in the morning, three days before each unpaid EMI. Soonest first.
     public func emiReminders(after now: Date = Date(), limit: Int = 60, calendar: Calendar = .current) -> [EMIReminder] {
         let all = loans.flatMap { emis(for: $0, calendar: calendar) }.compactMap { emi -> EMIReminder? in
-            guard !emi.isPaid, let day = calendar.date(byAdding: .day, value: -Loan.reminderDays, to: emi.instalment.due),
-                  let fire = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day), fire > now else { return nil }
+            guard !emi.isPaid, let fire = Self.reminderTime(for: emi.due, calendar: calendar), fire > now else { return nil }
             return EMIReminder(id: emi.id, fireDate: fire, title: emi.loan.title, amount: emi.instalment.amount, due: emi.instalment.due)
         }
         return Array(all.sorted { $0.fireDate < $1.fireDate }.prefix(limit))

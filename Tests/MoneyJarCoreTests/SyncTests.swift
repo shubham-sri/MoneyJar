@@ -96,6 +96,33 @@ private func pair() -> (mac: SyncSnapshot, phone: SyncSnapshot) {
     #expect(merged.data.categories.filter { $0.name == "EMI" }.count == 1)
 }
 
+@Test func recurringPaymentPaidOnBothKeepsOneLink() {
+    var (mac, phone) = pair()
+    let rent = Recurring(name: "Rent", amount: 100_00, firstDue: at(0), categoryID: mac.data.categories[0].id)
+    mac.edit(1) { $0.recurring = [rent] }
+    phone = phone.merged(with: mac, now: at(2))
+    mac.edit(3) { $0.payRecurring($0.nextDue(for: rent), amount: 100_00, date: at(3), accountID: nil, reference: nil) }
+    phone.edit(3) { $0.payRecurring($0.nextDue(for: rent), amount: 100_00, date: at(3), accountID: nil, reference: nil) }
+    let merged = mac.merged(with: phone, now: at(4))
+    #expect(merged.data.expenses.filter { $0.recurring != nil }.count == 1 && merged.data.expenses.count == 3)
+    #expect(merged.data.nextDue(for: rent).number == 2 && merged.digest == phone.merged(with: mac, now: at(4)).digest)
+    // Deleted on one side, paid on the other: the expense stays, without the link.
+    mac = merged; phone = merged
+    mac.edit(10) { $0.deleteRecurring(rent.id) }
+    phone.edit(11) { $0.payRecurring($0.nextDue(for: rent), amount: 100_00, date: at(11), accountID: nil, reference: nil) }
+    let after = mac.merged(with: phone, now: at(12))
+    #expect(after.data.recurring.isEmpty && after.data.expenses.count == 4 && after.data.expenses.allSatisfy { $0.recurring == nil })
+}
+
+@Test func sameDeletionNotedDifferentlySettles() {
+    var (mac, phone) = pair()
+    let gone = UUID().uuidString, kept = mac.data.categories[0].id
+    mac.stamps[gone] = Stamp(time: 5, deleted: true, replacedBy: kept)
+    phone.stamps[gone] = Stamp(time: 5, deleted: true)
+    let a = mac.merged(with: phone, now: at(1)), b = phone.merged(with: mac, now: at(1))
+    #expect(a.digest == b.digest && a.stamps[gone]?.replacedBy == kept && b.stamps[gone]?.replacedBy == kept)
+}
+
 /// Random edits on three devices, syncing in random order, always end with everyone holding the same sound data.
 @Test func randomEditsAlwaysConverge() {
     for seed in 0..<150 {
@@ -104,8 +131,8 @@ private func pair() -> (mac: SyncSnapshot, phone: SyncSnapshot) {
         for _ in 0..<40 {
             clock += 1
             let i = Int.random(in: 0..<3, using: &dice), skew = Double(i) * 50
-            switch Int.random(in: 0..<12, using: &dice) {
-            case 0: devices[i].edit(clock + skew) { $0.jars.append(Jar(name: "J", goal: 1)) }
+            switch Int.random(in: 0..<16, using: &dice) {
+            case 0: devices[i].edit(clock + skew) { d in var j = Jar(name: "J", goal: 1); j.bankID = d.accounts.last?.id; d.jars.append(j) }
             case 1: devices[i].edit(clock + skew) { d in if let j = d.jars.randomElement(using: &dice) { d.entries.append(JarEntry(jarID: j.id, amount: 1, kind: .custom, accountID: d.accounts.first?.id)) } }
             case 2: devices[i].edit(clock + skew) { d in d.expenses.append(Expense(amount: 1, categoryID: d.categories.randomElement(using: &dice)?.id, accountID: d.accounts.last?.id)) }
             case 3: devices[i].edit(clock + skew) { d in if let e = d.expenses.indices.randomElement(using: &dice) { d.expenses[e].amount += Int.random(in: 1...9, using: &dice) } }
@@ -114,6 +141,10 @@ private func pair() -> (mac: SyncSnapshot, phone: SyncSnapshot) {
             case 6: devices[i].edit(clock + skew) { d in _ = AppData.addName(["Rent", "Pets", "EMI"].randomElement(using: &dice)!, to: &d.categories) }
             case 7: devices[i].edit(clock + skew) { d in d.accounts.append(Account(title: "A", bank: "B")) }
             case 8: devices[i].edit(clock + skew) { d in if let a = d.accounts.randomElement(using: &dice) { d.deleteAccount(a.id) } }
+            case 9: devices[i].edit(clock + skew) { d in d.recurring.append(Recurring(name: "R", amount: 1, firstDue: at(0), categoryID: d.categories.last?.id, accountID: d.accounts.last?.id)) }
+            case 10: devices[i].edit(clock + skew) { d in if let r = d.recurring.randomElement(using: &dice) { d.payRecurring(d.nextDue(for: r), amount: 1, date: at(0), accountID: nil, reference: nil) } }
+            case 11: devices[i].edit(clock + skew) { d in if let r = d.recurring.randomElement(using: &dice) { if Bool.random(using: &dice) { d.skipRecurring(d.nextDue(for: r)) } else { d.deleteRecurring(r.id) } } }
+            case 12: devices[i].edit(clock + skew) { d in d.transfers.append(Transfer(amount: 1, date: at(0), fromID: d.accounts.first?.id, toID: d.accounts.last?.id)) }
             default:
                 let j = (i + Int.random(in: 1...2, using: &dice)) % 3
                 devices[j] = devices[j].merged(with: devices[i], now: at(clock))
@@ -131,7 +162,33 @@ private func pair() -> (mac: SyncSnapshot, phone: SyncSnapshot) {
         #expect(Set(names).count == names.count, "seed \(seed)")
         #expect(d.expenses.allSatisfy { ($0.categoryID.map(ids.contains) ?? true) && ($0.accountID.map(ids.contains) ?? true) }, "seed \(seed)")
         #expect(d.entries.allSatisfy { ids.contains($0.jarID) }, "seed \(seed)")
+        #expect(d.recurring.allSatisfy { ($0.categoryID.map(ids.contains) ?? true) && ($0.accountID.map(ids.contains) ?? true) }, "seed \(seed)")
+        #expect(d.jars.allSatisfy { $0.bankID.map(ids.contains) ?? true }, "seed \(seed)")
+        #expect(d.transfers.allSatisfy { ($0.fromID.map(ids.contains) ?? true) && ($0.toID.map(ids.contains) ?? true) }, "seed \(seed)")
+        let links = d.expenses.compactMap(\.recurring)
+        #expect(Set(links).count == links.count && links.allSatisfy { l in d.recurring.contains { $0.id == l.recurringID } }, "seed \(seed)")
     }
+}
+
+@Test func connectingAgainKeepsEMIsHidden() throws {
+    var state = SyncState()
+    let id = UUID(), loan = UUID(), key = KeyDerivation.randomBytes(32)
+    state.add(SyncPeer(id: id, name: "Phone", key: key, hiddenEMIs: .init(loans: [loan])))
+    state.add(SyncPeer(id: id, name: "Phone", key: key))
+    #expect(state.peers.count == 1 && state.peers[0].hiddenEMIs == .init(loans: [loan]))
+    state.add(SyncPeer(id: id, name: "Phone", key: key, hiddenEMIs: .init(all: true)))
+    #expect(state.peers[0].hiddenEMIs == .init(all: true, loans: [loan]))
+    #expect(try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state)) == state)
+}
+
+/// Saved by the version that could only hide all of them.
+@Test func hidingAllEMIsSurvivesUpdating() throws {
+    var state = SyncState()
+    state.hiddenEMIs.all = true
+    state.add(SyncPeer(id: UUID(), name: "Phone", key: KeyDerivation.randomBytes(32), hiddenEMIs: .init(all: true)))
+    let saved = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+    #expect(saved.components(separatedBy: "\"hidesEMIs\":true").count == 3 && !saved.contains("hiddenLoans"))
+    #expect(try JSONDecoder().decode(SyncState.self, from: Data(saved.utf8)).peers[0].hiddenEMIs.all)
 }
 
 @Test func connectionCodeRoundTrip() throws {
@@ -243,9 +300,20 @@ private func failure(_ work: () async throws -> Void) async -> SyncError? {
     // Big enough to need many network packets.
     next.expenses = (0..<5000).map { Expense(amount: $0 + 1, note: "Phone \($0)") }
     phone.apply(next)
-    phone = try #require(try await SyncClient.sync(phone, with: peer, device: device))
+    phone = try #require(try await SyncClient.sync(phone, with: peer, device: device).snapshot)
     #expect(phone.digest == mac.data.digest && mac.data.data.expenses.count == 5001 && phone.data.jars.count == 1)
-    #expect(try await SyncClient.sync(phone, with: peer, device: device) == nil)
+    #expect(try await SyncClient.sync(phone, with: peer, device: device).snapshot == nil)
+
+    // Hiding EMIs is only told to the iPhone; the data stays the same.
+    #expect(try await SyncClient.sync(phone, with: peer, device: device).hidden.isEmpty)
+    mac.state.peers[0].hiddenEMIs.all = true
+    let told = try await SyncClient.sync(phone, with: peer, device: device)
+    #expect(told.hidden.all && told.snapshot == nil)
+    next = phone.data
+    next.loans = [Loan(provider: "Bank", principal: 1200_00, rate: 0, tenure: 12, startDate: at(0), dueDay: 5)]
+    phone.apply(next)
+    let sentBack = try await SyncClient.sync(phone, with: peer, device: device)
+    #expect(sentBack.hidden.all && sentBack.snapshot?.data.loans == next.loans && mac.data.data.loans == next.loans)
 
     let before = mac.data
     var changed = phone.data

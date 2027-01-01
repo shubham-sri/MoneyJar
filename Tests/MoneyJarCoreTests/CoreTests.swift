@@ -123,6 +123,50 @@ func touchIDEnrolment() throws {
     #expect(d.totals(inMonthOf: day(2026, 2, 10)).spent == 450_00 && d.transactionCount == 8)
 }
 
+@Test func editingAJarTransfer() {
+    var d = analyticsSample()
+    d.accounts = [Account(title: "Salary", bank: "HDFC Bank"), Account(title: "Savings", bank: "ICICI Bank")]
+    var entry = d.entries[0]
+    entry.accountID = d.accounts[0].id
+    d.saveEntry(entry)
+    #expect(d.entries.count == 2 && d.route(d.entries[0]) == "from Salary to Trip" && d.leftByAccount().map(\.amount) == [-200_00, 0, 860_00])
+    entry.accountID = d.accounts[1].id
+    d.saveEntry(entry)
+    #expect(d.leftByAccount().map(\.amount) == [0, -200_00, 860_00])
+    // 50 was taken out, so at least 50 has to have gone in.
+    entry.amount = 50_00
+    #expect(!d.overdraws(entry))
+    entry.amount = 49_00
+    #expect(d.overdraws(entry))
+    var out = d.entries[1]
+    out.amount = 200_00
+    #expect(!d.overdraws(out))
+    out.amount = 201_00
+    #expect(d.overdraws(out))
+}
+
+@Test func changingAJarsAccountChangesItsTransfers() {
+    var d = analyticsSample()
+    d.accounts = [Account(title: "Salary", bank: "HDFC Bank"), Account(title: "Savings", bank: "ICICI Bank"), Account(title: "FD", bank: "Axis Bank")]
+    for i in d.entries.indices { d.entries[i].accountID = d.accounts[0].id }
+    let routes = { (d: AppData) in d.selfTransfers(inMonthOf: day(2026, 2, 1)).map { d.route($0) } }
+    #expect(d.leftByAccount().map(\.amount) == [-150_00, 0, 0, 810_00])
+    #expect(routes(d) == ["from Salary to Trip"])
+    d.jars[0].bankID = d.accounts[1].id
+    #expect(routes(d) == ["from Salary to Savings, for Trip"] && d.inJars(keptIn: d.accounts[1].id) == 150_00)
+    d.jars[0].bankID = d.accounts[2].id
+    #expect(routes(d) == ["from Salary to FD, for Trip"] && d.inJars(keptIn: d.accounts[1].id) == 0 && d.inJars(keptIn: d.accounts[2].id) == 150_00)
+    // The jar's money is in the account it's kept in, and moves with it.
+    #expect(d.leftByAccount().map(\.amount) == [-150_00, 0, 150_00, 810_00] && d.inJars(keptIn: nil) == 0)
+    #expect(d.leftByAccount().reduce(0) { $0 + $1.amount } == d.totalsTillNow().left + 150_00)
+    // From an account into a jar kept in the same account: nothing leaves it.
+    d.jars[0].bankID = d.accounts[0].id
+    #expect(d.leftByAccount().map(\.amount) == [0, 0, 0, 810_00])
+    d.jars[0].bankID = d.accounts[2].id
+    d.deleteAccount(d.accounts[2].id)
+    #expect(d.jars[0].bankID == nil && routes(d) == ["from Salary to Trip"])
+}
+
 @Test func backupRejectsTamperingAndForgery() throws {
     let keys = try BackupKeys.generate(passphrase: "correct horse battery")
     let raw = try BackupFile.make(sample(), keys: keys)
@@ -217,6 +261,44 @@ private func analyticsSample() -> AppData {
     #expect(now.received == 1800_00 && now.spent == 990_00 && now.inJars == 150_00 && now.left == 660_00)
 }
 
+@Test func leftInEachAccount() {
+    var d = analyticsSample()
+    let bank = Account(title: "Salary", bank: "HDFC Bank"), cash = Account(title: "Cash", bank: "Cash"), unused = Account(title: "New", bank: "Cash")
+    d.accounts = [bank, cash, unused]
+    d.incomes[0].accountID = bank.id
+    d.expenses[0].accountID = bank.id
+    d.expenses[1].accountID = cash.id
+    d.entries[0].accountID = bank.id
+    // 1000 in, 300 spent, 200 into a jar; cash only ever spent 100; the rest has no account.
+    #expect(d.leftByAccount().map(\.amount) == [500_00, -100_00, 0, 260_00] && d.leftByAccount().last?.id == nil)
+    d.entries[1].accountID = cash.id
+    #expect(d.leftByAccount().map(\.amount) == [500_00, -50_00, 0, 210_00])
+    #expect(d.leftByAccount().reduce(0) { $0 + $1.amount } == d.totalsTillNow().left)
+    d.deleteAccount(bank.id)
+    #expect(d.leftByAccount().map(\.amount) == [-50_00, 0, 710_00] && AppData().leftByAccount().isEmpty)
+}
+
+@Test func transfersBetweenAccounts() throws {
+    var d = analyticsSample()
+    let before = (d.totals(inMonthOf: day(2026, 2, 1)), d.totalsTillNow().left)
+    d.accounts = [Account(title: "Salary", bank: "HDFC Bank"), Account(title: "Savings", bank: "ICICI Bank")]
+    let (salary, savings) = (d.accounts[0].id, d.accounts[1].id)
+    d.incomes[0].accountID = salary
+    var move = Transfer(amount: 400_00, date: day(2026, 2, 4), fromID: salary, toID: savings)
+    d.saveTransfer(move)
+    #expect(Array(d.leftByAccount().map(\.amount).prefix(2)) == [600_00, 400_00])
+    #expect(d.totals(inMonthOf: day(2026, 2, 1)) == before.0 && d.totalsTillNow().left == before.1)
+    move.amount = 250_00
+    d.saveTransfer(move)
+    #expect(d.transfers.count == 1 && Array(d.leftByAccount().map(\.amount).prefix(2)) == [750_00, 250_00])
+    #expect(d.accountTransfers(inMonthOf: day(2026, 2, 1)).count == 1 && d.accountTransfers(inMonthOf: day(2026, 1, 1)).isEmpty)
+    #expect(d.route(move) == "from Salary to Savings" && d.recordCount(forAccount: savings) == 1)
+    #expect(try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(d)) == d)
+    d.deleteAccount(salary)
+    #expect(d.route(d.transfers[0]) == "from a deleted account to Savings" && d.leftByAccount()[0].amount == 250_00)
+    #expect(d.leftByAccount().reduce(0) { $0 + $1.amount } == before.1)
+}
+
 @Test func categoryAnalytics() {
     let d = analyticsSample()
     let feb = d.spendingByCategory(inMonthOf: day(2026, 2, 10))
@@ -228,6 +310,32 @@ private func analyticsSample() -> AppData {
     #expect(grid.first?.name == "Groceries" && grid.first?.amounts == [540_00, 100_00])
     let pace = d.dailyPace(inMonthOf: day(2026, 2, 1), throughDay: 28)
     #expect(pace.count == 28 && pace[1].total == 0 && pace[2].total == 400_00 && pace[27].total == 450_00)
+}
+
+@Test func accountingMonths() throws {
+    var d = analyticsSample()
+    // Dated 31 January, counted in February. It was there before February began, so it's in from day 1.
+    d.incomes[1].accountingShift = 1
+    d.expenses[4].accountingShift = 1
+    let jan = day(2026, 1, 15), feb = day(2026, 2, 10)
+    #expect(d.totals(inMonthOf: jan).received == 0 && d.totals(inMonthOf: feb).received == 1800_00)
+    #expect(d.totals(inMonthOf: jan).spent == 40_00 && d.totals(inMonthOf: feb).spent == 950_00)
+    #expect(d.dailyPace(inMonthOf: feb, throughDay: 28).map(\.total).first == 500_00 && d.spent(inMonthOf: feb, throughDay: 1) == 500_00)
+    #expect(d.categoryGrid(count: 2, endingAt: feb).first { $0.name == "Groceries" }?.amounts == [40_00, 600_00])
+    #expect(d.totalsTillNow().left == analyticsSample().totalsTillNow().left)
+    // Dated 3 February, counted in January, on its last day.
+    d.expenses[0].accountingShift = -1
+    #expect(d.totals(inMonthOf: jan).spent == 340_00 && d.spent(inMonthOf: jan, throughDay: 30) == 40_00)
+    #expect(d.dailyPace(inMonthOf: jan, throughDay: 31).last?.total == 340_00)
+    // Across the end of a year.
+    var e = Expense(amount: 1, date: day(2026, 12, 31)); e.accountingShift = 1
+    #expect(e.accountingMonth() == Calendar.current.dateInterval(of: .month, for: day(2027, 1, 9))?.start)
+    // The next month can be opened only once something counts there.
+    #expect(d.lastMonth(from: feb) == feb && Calendar.current.isDate(d.lastMonth(from: jan), equalTo: feb, toGranularity: .month))
+    #expect(AppData().lastMonth(from: jan) == jan)
+    // Saved and read back; untouched records are written exactly as before.
+    #expect(try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(d)) == d)
+    #expect(!String(decoding: try JSONEncoder().encode(analyticsSample()), as: UTF8.self).contains("monthShift"))
 }
 
 @Test func compactMoney() {
@@ -290,6 +398,60 @@ private func loan(rate: Int = 1200, tenure: Int = 12, start: Date = day(2026, 1,
     #expect(d.expenses.count == 1 && d.expenses[0].emi == nil)
 }
 
+@Test func recurringPayments() throws {
+    var d = AppData.starter()
+    let rent = Recurring(name: "Rent", amount: 22_000_00, firstDue: day(2026, 1, 31), categoryID: d.categories[2].id)
+    d.recurring = [rent]
+    func due(_ y: Int, _ m: Int) -> [Int] { d.recurring(dueInMonthOf: day(y, m, 10)).map { Calendar.current.component(.day, from: $0.due) } }
+    // The 31st comes back after a short month.
+    #expect(due(2026, 1) == [31] && due(2026, 2) == [28] && due(2026, 3) == [31] && due(2025, 12).isEmpty)
+    let first = d.nextDue(for: rent)
+    #expect(first.number == 1 && first.status(at: day(2026, 1, 27)) == .upcoming && first.status(at: day(2026, 1, 28)) == .dueSoon && first.status(at: day(2026, 2, 1)) == .overdue)
+    #expect(d.recurringNeedingAttention(at: day(2026, 1, 27)).isEmpty && d.recurringNeedingAttention(at: day(2026, 1, 28)).count == 1)
+    #expect(d.recurringNeedingAttention(at: day(2026, 3, 1)).map(\.number) == [1, 2])
+
+    #expect(d.payRecurring(first, amount: 22_500_00, date: day(2026, 1, 30), accountID: nil, reference: nil) != nil)
+    #expect(d.payRecurring(first, amount: 1, date: day(2026, 1, 30), accountID: nil, reference: nil) == nil && d.expenses.count == 1)
+    #expect(d.expenses[0].note == "Rent" && d.expenses[0].categoryID == rent.categoryID && d.recurring(dueInMonthOf: day(2026, 1, 1))[0].amount == 22_500_00)
+    #expect(d.nextDue(for: rent).number == 2)
+    d.skipRecurring(d.nextDue(for: rent))
+    #expect(d.nextDue(for: d.recurring[0]).number == 3 && due(2026, 2).isEmpty && d.expenses.count == 1)
+
+    // Moving the next one keeps what was paid, and doesn't ask for it again.
+    d.recurring[0].reschedule(every: .quarter, nextDue: day(2026, 3, 5), number: 3)
+    #expect(due(2026, 3) == [5] && due(2026, 4).isEmpty && due(2026, 6) == [5] && d.nextDue(for: d.recurring[0]).number == 3)
+    var undone = d; undone.expenses = []
+    #expect(undone.nextDue(for: undone.recurring[0]).number == 3)
+    #expect(try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(d)) == d)
+    d.deleteRecurring(rent.id)
+    #expect(d.recurring.isEmpty && d.expenses.count == 1 && d.expenses[0].recurring == nil)
+}
+
+@Test func recurringIntervalsAndReminders() {
+    var d = AppData.starter()
+    let milk = Recurring(name: "Milk", amount: 300_00, every: .week, firstDue: day(2026, 1, 5))
+    d.recurring = [milk, Recurring(name: "Insurance", amount: 12_000_00, every: .year, firstDue: day(2024, 2, 29))]
+    #expect(d.recurring(dueInMonthOf: day(2026, 1, 1)).map { Calendar.current.component(.day, from: $0.due) } == [5, 12, 19, 26])
+    #expect(d.recurring(dueInMonthOf: day(2026, 2, 1)).contains { $0.recurring.name == "Insurance" && Calendar.current.component(.day, from: $0.due) == 28 })
+    #expect(milk.monthlyCost == 1_300_00 && d.recurring[1].monthlyCost == 1_000_00)
+    // Deleting a payment makes it due again.
+    d.payRecurring(d.nextDue(for: milk), amount: 300_00, date: day(2026, 1, 5), accountID: nil, reference: nil)
+    #expect(d.nextDue(for: milk).number == 2)
+    d.expenses = []
+    #expect(d.nextDue(for: milk).number == 1)
+
+    d.recurring = [milk]
+    d.loans = [loan()]
+    let list = d.paymentReminders(after: day(2026, 1, 3), limit: 10)
+    #expect(list.count == 10 && list.map(\.fireDate) == list.map(\.fireDate).sorted() && list.contains { $0.isEMI } && list.contains { !$0.isEMI })
+    let parts = Calendar.current.dateComponents([.month, .day, .hour], from: list[0].fireDate)
+    #expect(list[0].title == "Milk" && parts.month == 1 && parts.day == 4 && parts.hour == 9)
+    d.recurring[0].remindDays = 0
+    #expect(d.paymentReminders(after: day(2026, 1, 3)).first.map { Calendar.current.component(.day, from: $0.fireDate) } == 5)
+    d.recurring[0].remindDays = nil
+    #expect(!d.paymentReminders(after: day(2026, 1, 3)).contains { !$0.isEMI })
+}
+
 @Test func emiReminders() throws {
     var d = AppData.starter()
     d.loans = [loan()]
@@ -307,7 +469,24 @@ private func loan(rate: Int = 1200, tenure: Int = 12, start: Date = day(2026, 1,
 @Test func openingDataFromBeforeEMIs() throws {
     let data = sample()
     var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(data)) as? [String: Any])
-    #expect(json.removeValue(forKey: "loans") != nil)
+    #expect(json.removeValue(forKey: "loans") != nil && json.removeValue(forKey: "recurring") != nil && json.removeValue(forKey: "transfers") != nil)
     let old = try JSONDecoder().decode(AppData.self, from: JSONSerialization.data(withJSONObject: json))
     #expect(old == data && old.loans.isEmpty)
+}
+
+@Test func openingBalanceCountsAsLeftButNotReceived() throws {
+    var d = AppData()
+    d.accounts = [Account(title: "Salary", bank: "HDFC Bank", opening: 10_000_00), Account(title: "Cash", bank: "Cash")]
+    d.incomes = [Income(amount: 5_000_00, date: day(2026, 1, 5), sourceID: nil, accountID: d.accounts[0].id, reference: nil, note: "")]
+    #expect(d.leftByAccount().map(\.amount) == [15_000_00, 0])
+    let t = d.totalsTillNow()
+    #expect(t.opening == 10_000_00 && t.received == 5_000_00 && t.left == 15_000_00 && d.totals(inMonthOf: day(2026, 1, 1)).received == 5_000_00)
+    #expect(d.leftByAccount().reduce(0) { $0 + $1.amount } == t.left)
+    #expect(try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(d)) == d)
+    let old = try JSONDecoder().decode(Account.self, from: Data(#"{"id":"\#(UUID().uuidString)","title":"A","bank":"B"}"#.utf8))
+    #expect(old.opening == nil)
+    #expect(Money.parseOrZero("") == 0 && Money.parseOrZero("0") == 0 && Money.parseOrZero("1,500") == 1_500_00 && Money.parseOrZero("-5") == nil && Money.parseOrZero("x") == nil)
+    let id = d.accounts[0].id
+    d.deleteAccount(id)
+    #expect(d.totalsTillNow().left == 5_000_00)
 }

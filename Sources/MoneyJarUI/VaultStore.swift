@@ -12,6 +12,26 @@ open class VaultStore: ObservableObject {
     @Published public private(set) var touchIDEnabled = false
     @Published public private(set) var limiter: AttemptLimiter
     @Published public var alert: String?
+    /// Amounts are hidden after every unlock, until they're shown with Face ID, Touch ID or the PIN.
+    @Published public private(set) var revealed = false {
+        didSet {
+            Money.hidden = !revealed
+            hiding?.cancel()
+            hiding = nil
+            guard revealed else { return }
+            hiding = Task { [weak self, showsFor] in
+                try? await Task.sleep(for: showsFor)
+                if !Task.isCancelled { self?.hide() }
+            }
+        }
+    }
+    /// How long amounts stay visible before they hide themselves.
+    public var showsFor: Duration = .seconds(300)
+    private var hiding: Task<Void, Never>?
+    @Published public var askingPIN = false
+    /// Why the PIN is being asked for, if Face ID or Touch ID failed.
+    @Published public private(set) var revealProblem: String?
+    private var revealing = false
 
     public private(set) var session: VaultSession?
     private let folder: URL
@@ -24,6 +44,7 @@ open class VaultStore: ObservableObject {
         let base = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MoneyJar")
         self.folder = base
+        Money.hidden = true
         limiter = .load(base.appendingPathComponent("attempts.json"))
         phase = FileManager.default.fileExists(atPath: base.appendingPathComponent("data.vault").path) ? .locked : .setup
     }
@@ -57,6 +78,8 @@ open class VaultStore: ObservableObject {
             fresh.sync = SyncState()
             let session = try await Task.detached { [fresh] in try VaultSession.create(at: url, pin: pin, contents: fresh) }.value
             adopt(session, fresh)
+            // Nothing to hide yet.
+            revealed = true
             if touchID { setTouchID(true) }
         } catch { alert = "Couldn't create your data file. \(error.localizedDescription)" }
     }
@@ -104,8 +127,68 @@ open class VaultStore: ObservableObject {
         session = nil
         contents = VaultContents(data: AppData())
         alert = nil
+        hide()
+        askingPIN = false
         phase = .locked
         didLock()
+    }
+
+    // MARK: Hiding amounts on screen
+
+    public func hide() {
+        revealed = false
+        revealProblem = nil
+    }
+
+    /// Asks for Face ID or Touch ID, or for the PIN if neither is on or it didn't work.
+    /// A form passes `needPIN` to show the PIN question itself, as it covers the page.
+    public func reveal(needPIN: (() -> Void)? = nil) {
+        guard phase == .unlocked, !revealed, !revealing else { return }
+        revealProblem = nil
+        let askPIN = needPIN ?? { self.askingPIN = true }
+        guard canUnlockWithTouchID else { askPIN(); return }
+        revealing = true
+        let url = vaultURL, asked = session
+        let context = LAContext()
+        context.localizedReason = "show your amounts"
+        context.localizedFallbackTitle = ""
+        Task {
+            defer { revealing = false }
+            do {
+                // Opening the vault again means only the chip's own check counts, with the faces or fingerprints enrolled when it was turned on.
+                _ = try await Task.detached { try VaultSession.openWithTouchID(at: url, context: context) }.value
+                finishReveal(asked)
+            } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
+            } catch {
+                guard phase == .unlocked, session === asked else { return }
+                revealProblem = "\(Self.biometryName) didn't work. Use your PIN."
+                askPIN()
+            }
+        }
+    }
+
+    /// Returns a message if the PIN is refused. Wrong tries count towards the same limit as on the lock screen.
+    public func reveal(pin: String) async -> String? {
+        guard phase == .unlocked, limiter.secondsLeft() == 0 else { return nil }
+        let url = vaultURL, asked = session
+        do {
+            _ = try await Task.detached { try VaultSession.open(at: url, pin: pin) }.value
+            limiter.reset()
+            limiter.save(limiterURL)
+            finishReveal(asked)
+            return nil
+        } catch VaultError.wrongPIN {
+            limiter.recordFailure()
+            limiter.save(limiterURL)
+            return VaultError.wrongPIN.localizedDescription
+        } catch { return error.localizedDescription }
+    }
+
+    /// It may have been locked while the question was on screen.
+    private func finishReveal(_ asked: VaultSession?) {
+        guard phase == .unlocked, session === asked else { return }
+        revealProblem = nil
+        revealed = true
     }
 
     private func adopt(_ session: VaultSession, _ contents: VaultContents) {
@@ -183,6 +266,23 @@ open class VaultStore: ObservableObject {
     public func removePeer(_ id: UUID) {
         var next = contents
         next.sync?.peers.removeAll { $0.id == id }
+        commit(next)
+    }
+
+    public func setHiddenEMIs(_ hidden: HiddenEMIs, for id: UUID) {
+        guard let i = peers.firstIndex(where: { $0.id == id }), peers[i].hiddenEMIs != hidden else { return }
+        var next = contents
+        next.sync?.peers[i].hiddenEMIs = hidden
+        commit(next)
+    }
+
+    /// The EMIs the Mac asked this iPhone to keep off its screens.
+    public var hiddenEMIs: HiddenEMIs { contents.sync?.hiddenEMIs ?? .init() }
+
+    public func setHiddenEMIsHere(_ hidden: HiddenEMIs) {
+        guard hiddenEMIs != hidden else { return }
+        var next = contents
+        next.sync?.hiddenEMIs = hidden
         commit(next)
     }
 

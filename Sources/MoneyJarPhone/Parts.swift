@@ -36,6 +36,11 @@ extension View {
         #endif
     }
 
+    /// The button at the top that shows or hides amounts.
+    func eye(_ store: PhoneStore) -> some View {
+        toolbar { ToolbarItem(placement: .primaryAction) { EyeButton(store: store) } }
+    }
+
     /// The grouped list look, on MoneyJar's own page colour.
     func jarList() -> some View {
         #if os(iOS)
@@ -68,16 +73,20 @@ struct FormSheet<Content: View>: View {
                 }
         }
         .tint(Theme.accent)
+        .onAppear { QuickAdd.shared.openForms += 1 }
+        .onDisappear { QuickAdd.shared.openForms = max(0, QuickAdd.shared.openForms - 1) }
     }
 }
 
 struct AmountField: View {
+    @EnvironmentObject private var store: PhoneStore
     @Binding var text: String
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text("₹").foregroundStyle(.secondary)
             TextField("Amount in rupees", text: $text, prompt: Text("0")).textFieldStyle(.plain).labelsHidden().monospacedDigit().amountKeyboard()
+                .modifier(AmountMask(store: store, text: text))
         }
         .font(.system(size: 36, weight: .semibold))
     }
@@ -147,6 +156,8 @@ struct IconTile: View {
 }
 
 struct MoneyRow: View {
+    /// Watched so the amount changes when it's hidden or shown.
+    @EnvironmentObject private var store: PhoneStore
     let symbol: String
     let title: String
     let detail: String
@@ -161,7 +172,7 @@ struct MoneyRow: View {
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 8)
-            Text((isIncome ? "+" : "") + Money.format(amount)).fontWeight(.semibold).monospacedDigit().foregroundStyle(isIncome ? Theme.accent : .primary)
+            AmountText((isIncome ? "+" : "") + Money.format(amount)).fontWeight(.semibold).monospacedDigit().foregroundStyle(isIncome ? Theme.accent : .primary)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -169,8 +180,9 @@ struct MoneyRow: View {
 }
 
 struct MonthBar: View {
+    @EnvironmentObject private var store: PhoneStore
     @Binding var month: Date
-    private var isCurrent: Bool { Calendar.current.isDate(month, equalTo: Date(), toGranularity: .month) }
+    private var isLast: Bool { Calendar.current.compare(month, to: store.data.lastMonth(), toGranularity: .month) != .orderedAscending }
 
     var body: some View {
         HStack {
@@ -178,7 +190,7 @@ struct MonthBar: View {
             Spacer()
             Text(month.formatted(.dateTime.month(.wide).year())).fontWeight(.semibold)
             Spacer()
-            step("chevron.right", "Next month", 1).disabled(isCurrent)
+            step("chevron.right", "Next month", 1).disabled(isLast)
         }
     }
 
@@ -192,11 +204,17 @@ struct MonthBar: View {
 
 struct Card<Content: View>: View {
     var title: String?
+    var detail: String?
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let title { Text(title).font(.headline).accessibilityAddTraits(.isHeader) }
+            if let title {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                    if let detail { AmountText(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
             content
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)

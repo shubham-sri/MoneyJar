@@ -1,3 +1,4 @@
+import MoneyJarCore
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -13,6 +14,8 @@ public enum Theme {
     public static let page = adaptive(0xF1F4F2, 0x121817)
     public static let card = adaptive(0xFFFFFF, 0x1C2422)
     public static let line = adaptive(0xDFE6E2, 0x303B38)
+    /// Stands in for a hidden amount.
+    public static let pill = adaptive(0xDFE6E2, 0x3A4744)
     public static let well = adaptive(0xF1F4F2, 0x28322F)
     public static let sidebar = adaptive(0x0E3B34, 0x0B211D)
     public static let accent = adaptive(0x0E6655, 0x55BFA9)
@@ -147,4 +150,9 @@ public struct JarPicture: View {
         .animation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.15), value: level)
         .accessibilityHidden(true)
     }
+}
+
+public extension Accounted {
+    /// "counts in February", for a transaction that counts in another month than its date.
+    var countsIn: String? { accountingShift == 0 ? nil : "counts in \(accountingMonth().formatted(.dateTime.month(.wide)))" }
 }

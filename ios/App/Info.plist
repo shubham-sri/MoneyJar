@@ -15,7 +15,11 @@
   <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
   <key>NSCameraUsageDescription</key><string>MoneyJar uses the camera to scan the QR code on your Mac.</string>
-  <key>NSFaceIDUsageDescription</key><string>MoneyJar uses Face ID to unlock your data.</string>
+  <key>NSFaceIDUsageDescription</key><string>MoneyJar uses Face ID to unlock and show your data.</string>
   <key>NSLocalNetworkUsageDescription</key><string>MoneyJar syncs with your Mac over your own network.</string>
   <key>NSBonjourServices</key><array><string>_moneyjar._tcp</string></array>
+  <key>UIApplicationShortcutItems</key><array>
+    <dict><key>UIApplicationShortcutItemType</key><string>expense</string><key>UIApplicationShortcutItemTitle</key><string>Add expense</string><key>UIApplicationShortcutItemIconSymbolName</key><string>cart.badge.plus</string></dict>
+    <dict><key>UIApplicationShortcutItemType</key><string>income</string><key>UIApplicationShortcutItemTitle</key><string>Add income</string><key>UIApplicationShortcutItemIconSymbolName</key><string>indianrupeesign.circle</string></dict>
+  </array>
 </dict></plist>

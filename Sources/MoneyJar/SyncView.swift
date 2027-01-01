@@ -7,9 +7,10 @@ struct SyncView: View {
     @EnvironmentObject private var store: AppStore
     @ViewState private var connecting = false
     @ViewState private var toDisconnect: SyncPeer?
+    @ViewState private var choosing: SyncPeer?
 
     var body: some View {
-        Page(title: "iPhone", scrolls: false) {} content: {
+        Page(title: "iPhone", scrolls: false, hasAmounts: false) {} content: {
         Form {
             if store.peers.isEmpty {
                 Section("Connect your iPhone") {
@@ -25,10 +26,16 @@ struct SyncView: View {
                             Text(peer.name)
                             Text(status(peer)).foregroundStyle(.secondary)
                         }
+                        LabeledContent {
+                            Button("Choose EMIs…") { choosing = peer }.accessibilityLabel("Choose EMIs to hide on \(peer.name)")
+                        } label: {
+                            Text("EMIs on \(peer.name)")
+                            Text(emiStatus(peer)).foregroundStyle(.secondary)
+                        }
                     }
                     Button("Connect another iPhone…") { connecting = true }
                 } header: { Text("Connected") } footer: {
-                    Footnote("Syncing happens while MoneyJar is open and unlocked on both, on the same Wi-Fi. If the same record was changed on both, the later change is kept.")
+                    Footnote("Syncing happens while MoneyJar is open and unlocked on both, on the same Wi-Fi. If the same record was changed on both, the later change is kept.\n\nHiding an EMI keeps it, its payments and its reminders off that iPhone's screens from its next sync. It still syncs, so its totals match this Mac's.")
                 }
             }
         }
@@ -36,15 +43,57 @@ struct SyncView: View {
         .scrollContentBackground(.hidden)
         }
         .sheet(isPresented: $connecting, onDismiss: store.endConnectionOffer) { ConnectSheet() }
+        .sheet(item: $choosing) { HiddenEMIsSheet(peer: $0) }
         .confirmationDialog("Disconnect \(toDisconnect?.name ?? "")?", isPresented: .init(get: { toDisconnect != nil }, set: { if !$0 { toDisconnect = nil } }),
                             presenting: toDisconnect) { peer in
             Button("Disconnect", role: .destructive) { store.disconnect(peer) }
         } message: { _ in Text("It can't sync any more. The data already on it stays there, locked by its own PIN.") }
     }
 
+    private func emiStatus(_ peer: SyncPeer) -> String {
+        if peer.hiddenEMIs.all { return "All hidden" }
+        let loans = store.data.loans, hidden = loans.filter { peer.hiddenEMIs.hides($0.id) }.count
+        return hidden == 0 ? "All shown" : "\(hidden) of \(loans.count) hidden"
+    }
+
     private func status(_ peer: SyncPeer) -> String {
         guard let last = [store.lastSeen[peer.id], peer.lastSync].compactMap({ $0 }).max() else { return "Not synced yet" }
         return "Last synced \(last.formatted(date: .abbreviated, time: .shortened))"
+    }
+}
+
+/// Which EMIs one iPhone keeps off its screens.
+struct HiddenEMIsSheet: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let peer: SyncPeer
+    @ViewState private var hidden: HiddenEMIs
+
+    init(peer: SyncPeer) {
+        self.peer = peer
+        _hidden = ViewState(initialValue: peer.hiddenEMIs)
+    }
+
+    var body: some View {
+        SheetFrame(title: "EMIs on \(peer.name)", width: 440, buttons: SheetButtons(confirm: "Save", cancel: { dismiss() }) {
+            store.setHiddenEMIs(hidden, for: peer.id)
+            dismiss()
+        }) {
+            Toggle("Hide all EMIs, including new ones", isOn: $hidden.all)
+            if !hidden.all {
+                Field(label: "Hide only these") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if store.data.loans.isEmpty { Text("You haven't added any EMIs.").foregroundStyle(.secondary) }
+                        ForEach(store.data.loans) { loan in
+                            Toggle(isOn: .init(get: { hidden.loans.contains(loan.id) }, set: { if $0 { hidden.loans.insert(loan.id) } else { hidden.loans.remove(loan.id) } })) {
+                                Text(loan.name.isEmpty ? loan.provider : "\(loan.name), \(loan.provider)")
+                            }
+                        }
+                    }
+                }
+            }
+            Footnote("Hidden EMIs still count in that iPhone's totals. The change shows after its next sync.")
+        }
     }
 }
 
@@ -54,6 +103,7 @@ struct ConnectSheet: View {
     @ViewState private var method = PairingOffer.Method.password
     @ViewState private var password = ""
     @ViewState private var again = ""
+    @ViewState private var hidesEMIs = false
 
     private var ready: Bool { method == .key || (password.count >= PairingOffer.minimumPassword && password == again) }
     private var problem: String? {
@@ -90,6 +140,7 @@ struct ConnectSheet: View {
             } else {
                 Footnote("MoneyJar makes a key and shows it beside the QR code. You'll type it on the iPhone.")
             }
+            Toggle("Hide all EMIs and their payments on this iPhone", isOn: $hidesEMIs)
         }
     }
 
@@ -127,7 +178,7 @@ struct ConnectSheet: View {
 
     private func start() {
         guard let offer = method == .key ? .key() : PairingOffer.password(password) else { return }
-        store.offerConnection(offer)
+        store.offerConnection(offer, hidesEMIs: hidesEMIs)
     }
 
     private func copy(_ text: String) {

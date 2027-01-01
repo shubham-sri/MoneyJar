@@ -34,11 +34,18 @@ public struct DayTotal: Identifiable, Equatable {
 
 extension AppData {
     public func expenses(inMonthOf date: Date, calendar: Calendar = .current) -> [Expense] {
-        expenses.filter { calendar.isDate($0.date, equalTo: date, toGranularity: .month) }
+        expenses.filter { $0.counts(inMonthOf: date, calendar: calendar) }
     }
 
     public func incomes(inMonthOf date: Date, calendar: Calendar = .current) -> [Income] {
-        incomes.filter { calendar.isDate($0.date, equalTo: date, toGranularity: .month) }
+        incomes.filter { $0.counts(inMonthOf: date, calendar: calendar) }
+    }
+
+    /// The last month worth showing: this one, or the next if something already counts there.
+    public func lastMonth(from now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let next = Expense.accountingMonth(of: now, shift: 1, calendar: calendar)
+        let used = !expenses(inMonthOf: next, calendar: calendar).isEmpty || !incomes(inMonthOf: next, calendar: calendar).isEmpty
+        return used ? next : now
     }
 
     /// Money put into jars. Shown in Transactions as self transfers, and counted as saved, never as spent.
@@ -48,7 +55,31 @@ extension AppData {
 
     /// Everything listed in Transactions, across all months.
     public var transactionCount: Int {
-        expenses.count + incomes.count + entries.filter { $0.kind != .withdrawal }.count
+        expenses.count + incomes.count + entries.filter { $0.kind != .withdrawal }.count + transfers.count
+    }
+
+    /// Money moved between the user's own accounts. Changes what's left in each, but no total.
+    public func accountTransfers(inMonthOf date: Date, calendar: Calendar = .current) -> [Transfer] {
+        transfers.filter { calendar.isDate($0.date, equalTo: date, toGranularity: .month) }
+    }
+
+    /// Money put in a jar: "from Salary account to Savings, for Goa trip", or "from Salary account to Goa trip" when the jar has no account.
+    public func route(_ entry: JarEntry) -> String {
+        let jar = jars.first { $0.id == entry.jarID }
+        let name = jar?.name ?? "a jar"
+        let to = account(jar?.bankID).map { "to \($0.title), for \(name)" } ?? "to \(name)"
+        return [account(entry.accountID).map { "from \($0.title)" }, to].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// What the jars kept in this account hold, which is part of its amount in `leftByAccount`.
+    public func inJars(keptIn account: UUID?) -> Paise {
+        guard let account else { return 0 }
+        return jars.reduce(0) { $1.bankID == account ? $0 + saved(in: $1.id) : $0 }
+    }
+
+    /// "from Salary account to Savings"
+    public func route(_ transfer: Transfer) -> String {
+        "from \(account(transfer.fromID)?.title ?? "a deleted account") to \(account(transfer.toID)?.title ?? "a deleted account")"
     }
 
     public func totals(inMonthOf date: Date, calendar: Calendar = .current) -> MonthTotals {
@@ -59,12 +90,31 @@ extension AppData {
             saved: entries.reduce(0) { calendar.isDate($1.date, equalTo: date, toGranularity: .month) ? $0 + $1.signedAmount : $0 })
     }
 
-    /// Everything ever received and spent, and what the jars hold now. `left` is what remains outside the jars.
-    public func totalsTillNow() -> (received: Paise, spent: Paise, inJars: Paise, left: Paise) {
+    /// What the accounts started with, everything ever received and spent, and what the jars hold now. `left` is what remains outside the jars.
+    public func totalsTillNow() -> (opening: Paise, received: Paise, spent: Paise, inJars: Paise, left: Paise) {
+        let opening = accounts.reduce(0) { $0 + ($1.opening ?? 0) }
         let received = incomes.reduce(0) { $0 + $1.amount }
         let spent = expenses.reduce(0) { $0 + $1.amount }
         let inJars = entries.reduce(0) { $0 + $1.signedAmount }
-        return (received, spent, inJars, received - spent - inJars)
+        return (opening, received, spent, inJars, opening + received - spent - inJars)
+    }
+
+    /// What's in each account from everything recorded: its opening balance and what it received, less spent and put in jars, plus anything taken back out.
+    /// Transfers between accounts move from one to the other, and a jar's money counts in the account the jar is kept in.
+    /// Records without an account come last, so the list adds up to `totalsTillNow().left` plus the jars kept in an account.
+    public func leftByAccount() -> [AmountByName] {
+        let known = Set(accounts.map(\.id))
+        var left: [UUID?: Paise] = [:]
+        func add(_ amount: Paise, _ id: UUID?) { left[id.flatMap { known.contains($0) ? $0 : nil }, default: 0] += amount }
+        for a in accounts { add(a.opening ?? 0, a.id) }
+        for i in incomes { add(i.amount, i.accountID) }
+        for e in expenses { add(-e.amount, e.accountID) }
+        for t in entries { add(-t.signedAmount, t.accountID) }
+        for t in transfers { add(-t.amount, t.fromID); add(t.amount, t.toID) }
+        for jar in jars where jar.bankID.map(known.contains) == true { add(saved(in: jar.id), jar.bankID) }
+        let list = accounts.map { AmountByName(id: $0.id, name: $0.title, amount: left[$0.id] ?? 0) }
+        let other = left[UUID?.none] ?? 0
+        return other == 0 ? list : list + [AmountByName(id: nil, name: "No account set", amount: other)]
     }
 
     /// Months ending with the given one, oldest first.
@@ -86,13 +136,13 @@ extension AppData {
     public func spent(inMonthOf date: Date, throughDay day: Int, category: UUID?? = nil, calendar: Calendar = .current) -> Paise {
         expenses(inMonthOf: date, calendar: calendar).reduce(0) {
             if let category, $1.categoryID != category { return $0 }
-            return calendar.component(.day, from: $1.date) <= day ? $0 + $1.amount : $0
+            return $1.accountingDay(calendar: calendar) <= day ? $0 + $1.amount : $0
         }
     }
 
     public func dailyPace(inMonthOf date: Date, throughDay last: Int, calendar: Calendar = .current) -> [DayTotal] {
         guard last > 0 else { return [] }
-        let byDay = Dictionary(grouping: expenses(inMonthOf: date, calendar: calendar)) { calendar.component(.day, from: $0.date) }
+        let byDay = Dictionary(grouping: expenses(inMonthOf: date, calendar: calendar)) { $0.accountingDay(calendar: calendar) }
         var running = 0
         return (1...last).map { day in
             running += byDay[day, default: []].reduce(0) { $0 + $1.amount }

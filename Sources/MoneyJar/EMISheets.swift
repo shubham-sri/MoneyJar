@@ -112,7 +112,7 @@ struct LoanEditor: View {
                    buttons: SheetButtons(confirm: loan == nil ? "Add EMI" : "Save", disabled: draft == nil || !covers,
                                          delete: loan == nil ? nil : { confirmDelete = true }, cancel: { dismiss() }, action: save)) {
             HStack(alignment: .top, spacing: 14) {
-                Field(label: "Loan amount") { TextBox(label: "Loan amount in rupees", text: $amount, prompt: "₹2,00,000") }
+                Field(label: "Loan amount") { AmountBox(label: "Loan amount in rupees", text: $amount, prompt: "₹2,00,000") }
                 Field(label: "Provider") { TextBox(label: "Provider", text: $provider, prompt: "Bajaj Finance") }
                 Field(label: "What it's for (optional)") { TextBox(label: "What it's for", text: $name, prompt: "Bike") }
             }
@@ -144,7 +144,7 @@ struct LoanEditor: View {
             }
             HStack(alignment: .top, spacing: 14) {
                 Field(label: "Monthly EMI (optional)", hint: covers ? "Only if your lender's figure is different." : "Too low to pay off the loan in this time.", isError: !covers) {
-                    TextBox(label: "Monthly EMI", text: $customEMI, prompt: draft.map { Money.format($0.calculatedEMI) } ?? "Calculated for you")
+                    AmountBox(label: "Monthly EMI", text: $customEMI, prompt: draft.map { Money.format($0.calculatedEMI) } ?? "Calculated for you")
                 }
                 Field(label: "EMIs paid before today", hint: "These won't be added to Transactions.") {
                     Stepper(value: .init(get: { draft?.paidBefore ?? paidBefore ?? 0 }, set: { paidBefore = $0 }), in: 0...max(schedule.count, 0)) {
@@ -167,7 +167,7 @@ struct LoanEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             if let draft, covers, let last = schedule.last {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("\(Money.format(draft.emi)) a month").font(.title3.weight(.semibold)).monospacedDigit()
+                    AmountText("\(Money.format(draft.emi)) a month").font(.title3.weight(.semibold)).monospacedDigit()
                     Spacer()
                     Text("\(schedule.count) EMIs, last on \(last.due.formatted(.dateTime.day().month().year()))").foregroundStyle(.secondary)
                 }

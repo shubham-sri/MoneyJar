@@ -1,6 +1,18 @@
 import CryptoKit
 import Foundation
 
+/// Which EMIs an iPhone keeps off its screens. They still sync, so totals stay the same.
+public struct HiddenEMIs: Codable, Equatable {
+    /// Every EMI, including ones added later.
+    public var all: Bool
+    public var loans: Set<UUID>
+
+    public init(all: Bool = false, loans: Set<UUID> = []) { self.all = all; self.loans = loans }
+
+    public var isEmpty: Bool { !all && loans.isEmpty }
+    public func hides(_ loan: UUID) -> Bool { all || loans.contains(loan) }
+}
+
 /// A device this one syncs with. Lives inside the encrypted vault.
 public struct SyncPeer: Codable, Equatable, Identifiable {
     public let id: UUID
@@ -10,12 +22,21 @@ public struct SyncPeer: Codable, Equatable, Identifiable {
     public var lastSync: Date?
     /// How the iPhone finds the Mac. Empty on the Mac, which only answers.
     var address: SyncAddress?
+    /// On the Mac: this iPhone gets every EMI, but keeps these off its screens.
+    private var hidesEMIs: Bool?
+    private var hiddenLoans: Set<UUID>?
 
-    init(id: UUID, name: String, key: Data, address: SyncAddress? = nil) {
+    public var hiddenEMIs: HiddenEMIs {
+        get { HiddenEMIs(all: hidesEMIs == true, loans: hiddenLoans ?? []) }
+        set { hidesEMIs = newValue.all ? true : nil; hiddenLoans = newValue.loans.isEmpty ? nil : newValue.loans }
+    }
+
+    init(id: UUID, name: String, key: Data, address: SyncAddress? = nil, hiddenEMIs: HiddenEMIs = .init()) {
         self.id = id
         self.name = name
         self.key = key
         self.address = address
+        self.hiddenEMIs = hiddenEMIs
     }
 }
 
@@ -34,6 +55,14 @@ public struct SyncState: Codable, Equatable {
     var identity = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
     public var stamps: [String: Stamp] = [:]
     public var peers: [SyncPeer] = []
+    /// On an iPhone: the Mac's choice. Kept after disconnecting, so that doesn't show them.
+    private var hidesEMIs: Bool?
+    private var hiddenLoans: Set<UUID>?
+
+    public var hiddenEMIs: HiddenEMIs {
+        get { HiddenEMIs(all: hidesEMIs == true, loans: hiddenLoans ?? []) }
+        set { hidesEMIs = newValue.all ? true : nil; hiddenLoans = newValue.loans.isEmpty ? nil : newValue.loans }
+    }
 
     public init() {}
 
@@ -42,6 +71,11 @@ public struct SyncState: Codable, Equatable {
     }
 
     public mutating func add(_ peer: SyncPeer) {
+        var peer = peer
+        // Connecting the same iPhone again must not reveal what was hidden from it.
+        if let old = peers.first(where: { $0.id == peer.id })?.hiddenEMIs {
+            peer.hiddenEMIs = HiddenEMIs(all: old.all || peer.hiddenEMIs.all, loans: old.loans.union(peer.hiddenEMIs.loans))
+        }
         peers.removeAll { $0.id == peer.id }
         peers.append(peer)
     }
@@ -115,6 +149,8 @@ public struct PairingOffer {
     public let expires: Date
     let token: String
     public internal(set) var triesLeft = 5
+    /// Hide EMIs from the iPhone that connects with this, from its first sync on.
+    public var hidesEMIs = false
 
     public static func password(_ password: String, now: Date = Date()) -> PairingOffer? {
         password.count < minimumPassword ? nil : PairingOffer(method: .password, secret: password, now: now)

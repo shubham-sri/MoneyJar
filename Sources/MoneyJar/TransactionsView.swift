@@ -8,12 +8,15 @@ enum TransactionKind: String, CaseIterable, Identifiable {
 }
 
 enum Composer: Identifiable {
-    case new(TransactionKind), expense(Expense), income(Income)
+    case new(TransactionKind), expense(Expense), income(Income), newTransfer, transfer(Transfer), jarEntry(JarEntry)
     var id: String {
         switch self {
         case .new(let kind): "new \(kind.rawValue)"
         case .expense(let e): e.id.uuidString
         case .income(let i): i.id.uuidString
+        case .newTransfer: "new transfer"
+        case .transfer(let t): t.id.uuidString
+        case .jarEntry(let e): e.id.uuidString
         }
     }
 }
@@ -32,7 +35,7 @@ struct TransactionsView: View {
     @ViewState private var search = ""
 
     private struct Row: Identifiable {
-        enum Target { case edit(Composer), jar(UUID) }
+        enum Target { case edit(Composer), jar(JarEntry) }
         let id: UUID, date: Date, title: String, detail: String, symbol: String, amount: Paise, kind: TransactionFilter.Kind, target: Target
     }
 
@@ -48,26 +51,31 @@ struct TransactionsView: View {
             if let a = f.account, e.accountID != a { return nil }
             let name = d.categoryName(e.categoryID)
             return Row(id: e.id, date: e.date, title: e.note.isEmpty ? name : e.note,
-                       detail: join([e.note.isEmpty ? nil : name, d.account(e.accountID)?.title, e.reference.map { "ref \($0)" }]),
+                       detail: join([e.countsIn, e.note.isEmpty ? nil : name, d.account(e.accountID)?.title, e.reference.map { "ref \($0)" }]),
                        symbol: Theme.categoryIcon(name), amount: e.amount, kind: .expense, target: .edit(.expense(e)))
         }
         let received: [Row] = ![nil, .income].contains(f.kind) || f.category != .any ? [] : d.incomes(inMonthOf: store.month).compactMap { i in
             if let a = f.account, i.accountID != a { return nil }
             let name = d.sourceName(i.sourceID)
             return Row(id: i.id, date: i.date, title: i.note.isEmpty ? name : i.note,
-                       detail: join([i.note.isEmpty ? nil : name, d.account(i.accountID)?.title, i.reference.map { "ref \($0)" }]),
+                       detail: join([i.countsIn, i.note.isEmpty ? nil : name, d.account(i.accountID)?.title, i.reference.map { "ref \($0)" }]),
                        symbol: "arrow.down.left", amount: i.amount, kind: .income, target: .edit(.income(i)))
         }
         let moved: [Row] = ![nil, .transfer].contains(f.kind) || f.category != .any ? [] : d.selfTransfers(inMonthOf: store.month).compactMap { t in
-            if let a = f.account, t.accountID != a { return nil }
-            let jar = d.jars.first { $0.id == t.jarID }?.name
+            if let a = f.account, t.accountID != a, d.jars.first(where: { $0.id == t.jarID })?.bankID != a { return nil }
             return Row(id: t.id, date: t.date, title: "Self transfer",
-                       detail: join([jar.map { "to \($0)" }, d.account(t.accountID).map { "from \($0.title)" }, t.reference.map { "ref \($0)" },
+                       detail: join([d.route(t), t.reference.map { "ref \($0)" },
                                      t.note.isEmpty ? nil : t.note]),
-                       symbol: "arrow.left.arrow.right", amount: t.amount, kind: .transfer, target: .jar(t.jarID))
+                       symbol: "arrow.left.arrow.right", amount: t.amount, kind: .transfer, target: .jar(t))
         }
-        return (spent + received + moved).filter {
-            search.isEmpty || [$0.title, $0.detail, Money.format($0.amount), Money.plain($0.amount)].contains { $0.localizedCaseInsensitiveContains(search) }
+        let between: [Row] = ![nil, .transfer].contains(f.kind) || f.category != .any ? [] : d.accountTransfers(inMonthOf: store.month).compactMap { t in
+            if let a = f.account, t.fromID != a, t.toID != a { return nil }
+            return Row(id: t.id, date: t.date, title: "Self transfer",
+                       detail: join([d.route(t), t.reference.map { "ref \($0)" }, t.note.isEmpty ? nil : t.note]),
+                       symbol: "arrow.left.arrow.right", amount: t.amount, kind: .transfer, target: .edit(.transfer(t)))
+        }
+        return (spent + received + moved + between).filter {
+            search.isEmpty || ([$0.title, $0.detail] + (Money.hidden ? [] : [Money.exact($0.amount), Money.plain($0.amount)])).contains { $0.localizedCaseInsensitiveContains(search) }
         }
         .sorted { $0.date > $1.date }
     }
@@ -77,6 +85,7 @@ struct TransactionsView: View {
         let days = Dictionary(grouping: list) { Calendar.current.startOfDay(for: $0.date) }.sorted { $0.key > $1.key }
         Page(title: "Transactions") {
             MonthStepper(month: $store.month)
+            Button("Transfer") { store.composer = .newTransfer }.buttonStyle(.secondary).help("Move money between your accounts")
             Button("Add income") { store.composer = .new(.income) }.buttonStyle(.secondary)
             Button { store.composer = .new(.expense) } label: { Label("Add expense", systemImage: "plus") }.buttonStyle(.primary)
         } content: {
@@ -92,9 +101,11 @@ struct TransactionsView: View {
                     }
                 } else {
                     let sum = { (kind: TransactionFilter.Kind) in list.reduce(0) { $1.kind == kind ? $0 + $1.amount : $0 } }
-                    let out = sum(.expense), into = sum(.income), moved = sum(.transfer)
-                    Text([out > 0 ? "\(Money.format(out)) spent" : nil, into > 0 ? "\(Money.format(into)) received" : nil,
-                          moved > 0 ? "\(Money.format(moved)) moved to jars" : nil]
+                    let out = sum(.expense), into = sum(.income)
+                    let moved = list.reduce(0) { if case .jar = $1.target { $0 + $1.amount } else { $0 } }, between = sum(.transfer) - moved
+                    AmountText([out > 0 ? "\(Money.format(out)) spent" : nil, into > 0 ? "\(Money.format(into)) received" : nil,
+                          moved > 0 ? "\(Money.format(moved)) moved to jars" : nil,
+                          between > 0 ? "\(Money.format(between)) moved between accounts" : nil]
                         .compactMap { $0 }.joined(separator: ", ")).foregroundStyle(.secondary)
                     ForEach(days, id: \.key) { day, items in
                         VStack(alignment: .leading, spacing: 8) {
@@ -103,10 +114,10 @@ struct TransactionsView: View {
                                 ForEach(items) { row in
                                     if row.id != items.first?.id { Divider().padding(.leading, 62) }
                                     TransactionRow(symbol: row.symbol, title: row.title, detail: row.detail, amount: row.amount, isIncome: row.kind == .income,
-                                                   help: row.kind == .transfer ? "Open the jar" : "Edit") {
+                                                   help: "Edit") {
                                         switch row.target {
                                         case .edit(let composer): store.composer = composer
-                                        case .jar(let id): store.openJar(id)
+                                        case .jar(let entry): store.composer = .jarEntry(entry)
                                         }
                                     }
                                 }
@@ -155,6 +166,8 @@ struct TransactionsView: View {
 }
 
 struct TransactionRow: View {
+    /// Watched so the amount changes when it's hidden or shown.
+    @EnvironmentObject private var store: AppStore
     let symbol: String
     let title: String
     let detail: String
@@ -174,7 +187,7 @@ struct TransactionRow: View {
                     if !detail.isEmpty { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer()
-                Text((isIncome ? "+" : "") + Money.format(amount)).fontWeight(.semibold).monospacedDigit()
+                AmountText((isIncome ? "+" : "") + Money.format(amount)).fontWeight(.semibold).monospacedDigit()
                     .foregroundStyle(isIncome ? Theme.accent : Color.primary)
             }
             .padding(.horizontal, 16).padding(.vertical, 11)
@@ -195,6 +208,7 @@ struct TransactionEditor: View {
     @ViewState private var kind: TransactionKind
     @ViewState private var amount: String
     @ViewState private var date: Date
+    @ViewState private var shift: Int
     @ViewState private var categoryID: UUID?
     @ViewState private var sourceID: UUID?
     @ViewState private var accountID: UUID?
@@ -208,12 +222,14 @@ struct TransactionEditor: View {
         case .new(let k): kind = k
         case .expense(let e): expense = e
         case .income(let i): income = i; kind = .income
+        case .newTransfer, .transfer, .jarEntry: break
         }
         self.expense = expense
         self.income = income
         _kind = ViewState(initialValue: kind)
         _amount = ViewState(initialValue: (expense?.amount ?? income?.amount).map { Money.plain($0) } ?? "")
         _date = ViewState(initialValue: expense?.date ?? income?.date ?? Date())
+        _shift = ViewState(initialValue: expense?.accountingShift ?? income?.accountingShift ?? 0)
         _categoryID = ViewState(initialValue: expense?.categoryID)
         _sourceID = ViewState(initialValue: income?.sourceID)
         _accountID = ViewState(initialValue: expense?.accountID ?? income?.accountID)
@@ -251,6 +267,12 @@ struct TransactionEditor: View {
                 }
                 Field(label: "Last 4 of UTR or transaction ID") { ReferenceBox(text: $reference) }
             }
+            Field(label: "Counts in", hint: shift == 0 ? nil : "Monthly totals use this month. The transaction keeps its own date.") {
+                Picker("Counts in", selection: $shift) {
+                    ForEach([-1, 0, 1], id: \.self) { Text(Expense.accountingMonth(of: date, shift: $0).formatted(.dateTime.month(.wide).year())).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.large)
+            }
             Field(label: "Note") { TextBox(label: "Note", text: $note, prompt: kind == .expense ? "Weekly vegetables" : "December salary") }
         }
         .confirmationDialog("Delete this \(kind.rawValue.lowercased())?", isPresented: $confirmDelete) {
@@ -261,7 +283,7 @@ struct TransactionEditor: View {
                 }
                 if done { dismiss() }
             }
-        } message: { Text(expense?.emi == nil ? "This can't be undone." : "The EMI will go back to unpaid.") }
+        } message: { Text(expense?.emi != nil ? "The EMI will go back to unpaid." : expense?.recurring != nil ? "The recurring payment will go back to unpaid." : "This can't be undone.") }
     }
 
     private func save() {
@@ -271,10 +293,12 @@ struct TransactionEditor: View {
         let saved = store.update { d in
             if kind == .expense {
                 var e = Expense(amount: paise, date: date, categoryID: categoryID, accountID: accountID, reference: ref, note: text)
-                if let expense { e.id = expense.id; e.emi = expense.emi }
+                e.accountingShift = shift
+                if let expense { e.id = expense.id; e.emi = expense.emi; e.recurring = expense.recurring }
                 if let i = d.expenses.firstIndex(where: { $0.id == e.id }) { d.expenses[i] = e } else { d.expenses.append(e) }
             } else {
                 var n = Income(amount: paise, date: date, sourceID: sourceID, accountID: accountID, reference: ref, note: text)
+                n.accountingShift = shift
                 if let income { n.id = income.id }
                 if let i = d.incomes.firstIndex(where: { $0.id == n.id }) { d.incomes[i] = n } else { d.incomes.append(n) }
             }

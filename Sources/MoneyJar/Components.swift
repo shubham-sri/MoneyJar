@@ -67,9 +67,12 @@ extension ButtonStyle where Self == TextLinkStyle {
 
 /// Every screen: a title row with its actions, then scrolling content.
 struct Page<Actions: View, Content: View>: View {
+    @EnvironmentObject private var store: AppStore
     let title: String
     var scrolls = true
     var back: (() -> Void)?
+    /// Pages without amounts, such as Settings, don't need the eye button.
+    var hasAmounts = true
     @ViewBuilder let actions: Actions
     @ViewBuilder let content: Content
 
@@ -83,6 +86,7 @@ struct Page<Actions: View, Content: View>: View {
                 Text(title).font(.system(size: 26, weight: .bold)).lineLimit(1).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 16)
                 actions
+                if hasAmounts { EyeButton(store: store).buttonStyle(.secondary) }
             }
             .frame(height: 40)
             .padding(.horizontal, 28)
@@ -110,7 +114,7 @@ struct Card<Content: View>: View {
             if let title {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-                    if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                    if let detail { AmountText(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
             }
             content
@@ -189,6 +193,16 @@ struct Field<Content: View>: View {
     }
 }
 
+/// A smaller box for an amount, such as a jar's goal.
+struct AmountBox: View {
+    @EnvironmentObject private var store: AppStore
+    let label: String
+    @Binding var text: String
+    var prompt = ""
+
+    var body: some View { TextBox(label: label, text: $text, prompt: prompt).modifier(AmountMask(store: store, text: text)) }
+}
+
 struct TextBox: View {
     let label: String
     @Binding var text: String
@@ -209,6 +223,7 @@ struct TextBox: View {
 }
 
 struct BigAmountField: View {
+    @EnvironmentObject private var store: AppStore
     @Binding var text: String
     var autofocus = true
     @FocusState private var focused: Bool
@@ -217,6 +232,8 @@ struct BigAmountField: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text("₹").foregroundStyle(.secondary)
             TextField("Amount in rupees", text: $text, prompt: Text("0")).textFieldStyle(.plain).labelsHidden().monospacedDigit().focused($focused)
+                .modifier(AmountMask(store: store, text: text))
+            Spacer(minLength: 0)
         }
         .font(.system(size: 38, weight: .semibold))
         .padding(.horizontal, 14)
@@ -249,7 +266,7 @@ struct Chip: View {
             HStack(spacing: 7) {
                 if let symbol { Image(systemName: symbol).font(.callout).frame(width: 16) }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).fontWeight(.medium)
+                    AmountText(title).fontWeight(.medium)
                     if let detail { Text(detail).font(.caption).opacity(0.75) }
                 }
             }
@@ -336,7 +353,7 @@ struct Footnote: View {
     init(_ text: String, isError: Bool = false) { self.text = text; self.isError = isError }
 
     var body: some View {
-        Text(text).foregroundStyle(isError ? Theme.spent : Color.secondary)
+        AmountText(text).foregroundStyle(isError ? Theme.spent : Color.secondary)
             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -382,9 +399,10 @@ struct SheetFrame<Content: View>: View {
 }
 
 struct MonthStepper: View {
+    @EnvironmentObject private var store: AppStore
     @Binding var month: Date
 
-    private var isCurrent: Bool { Calendar.current.isDate(month, equalTo: Date(), toGranularity: .month) }
+    private var isLast: Bool { Calendar.current.compare(month, to: store.data.lastMonth(), toGranularity: .month) != .orderedAscending }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -392,7 +410,7 @@ struct MonthStepper: View {
                 .help("Previous month").accessibilityLabel("Previous month")
             Text(month.formatted(.dateTime.month(.wide).year())).fontWeight(.medium).frame(width: 128)
             Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 32, height: 34).contentShape(Rectangle()) }
-                .help("Next month").accessibilityLabel("Next month").disabled(isCurrent)
+                .help("Next month").accessibilityLabel("Next month").disabled(isLast)
         }
         .buttonStyle(.plain)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
@@ -404,6 +422,8 @@ struct MonthStepper: View {
 
 /// Horizontal bars on one scale, with the amount at the end of each row.
 struct BarList: View {
+    /// Redraws the amounts when the eye hides or shows them.
+    @EnvironmentObject private var store: AppStore
     let items: [AmountByName]
     let color: Color
     var symbol: ((String) -> String)?
@@ -420,7 +440,7 @@ struct BarList: View {
                             if let symbol { Image(systemName: symbol(item.name)).foregroundStyle(.secondary).frame(width: 18) }
                             Text(item.name).lineLimit(1)
                             Spacer()
-                            Text(Money.format(item.amount)).monospacedDigit().fontWeight(.medium)
+                            AmountText(Money.format(item.amount)).monospacedDigit().fontWeight(.medium)
                         }
                         GeometryReader { g in
                             UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4).fill(color)

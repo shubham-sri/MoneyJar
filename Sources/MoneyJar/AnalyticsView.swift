@@ -46,7 +46,7 @@ struct AnalyticsView: View {
                 figure("Put in jars", sum.saved)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Not spent").foregroundStyle(.secondary)
-                    Text(sum.received > 0 ? "\((sum.received - sum.spent) * 100 / sum.received)%" : "–").font(.title2.weight(.semibold))
+                    AmountText(sum.received > 0 ? Money.percent((sum.received - sum.spent) * 100 / sum.received) : "–").font(.title2.weight(.semibold))
                 }
                 .help("The share of what you received that you didn't spend")
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +57,7 @@ struct AnalyticsView: View {
     private func figure(_ name: String, _ amount: Paise) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name).foregroundStyle(.secondary)
-            Text(Money.format(amount)).font(.title2.weight(.semibold)).monospacedDigit()
+            AmountText(Money.format(amount)).font(.title2.weight(.semibold)).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -92,6 +92,7 @@ struct AnalyticsView: View {
             .chartYAxis { moneyAxis() }
             .chartXSelection(value: $hovered)
             .frame(height: 230)
+            .accessibilityHidden(!store.revealed)
         }
     }
 
@@ -112,8 +113,9 @@ struct AnalyticsView: View {
                     Image(systemName: Theme.categoryIcon(store.data.categoryName(mover.id))).foregroundStyle(.secondary).frame(width: 18)
                     Text(store.data.categoryName(mover.id)).lineLimit(1)
                     Spacer()
-                    Label("\(Money.format(abs(mover.change))) \(mover.change > 0 ? "more" : "less")",
-                          systemImage: mover.change > 0 ? "arrow.up.right" : "arrow.down.right")
+                    Label { AmountText("\(Money.format(abs(mover.change))) \(mover.change > 0 ? "more" : "less")") } icon: {
+                        Image(systemName: mover.change > 0 ? "arrow.up.right" : "arrow.down.right")
+                    }
                         .monospacedDigit().foregroundStyle(mover.change > 0 ? Theme.spent : Theme.accent).fontWeight(.medium)
                 }
             }
@@ -154,7 +156,7 @@ struct CategoryGridCard: View {
                             .frame(width: 130, alignment: .leading)
                             ForEach(Array(zip(months, row.amounts)), id: \.0) { month, amount in
                                 Button { store.month = month; store.showExpenses(category: row.id) } label: {
-                                    Text(amount == 0 ? "–" : Money.compact(amount)).monospacedDigit()
+                                    AmountText(amount == 0 ? "–" : Money.compact(amount)).monospacedDigit()
                                         .foregroundStyle(amount == 0 ? Color.secondary : Color.primary)
                                         .frame(maxWidth: .infinity, minHeight: 32)
                                         .background(amount == 0 ? Theme.well : Theme.spent.opacity(0.08 + 0.42 * Double(amount) / largest),
@@ -163,7 +165,7 @@ struct CategoryGridCard: View {
                                 .buttonStyle(.plain).disabled(amount == 0)
                                 .help("\(row.name), \(month.formatted(.dateTime.month(.wide))): \(Money.format(amount))")
                             }
-                            Text(Money.format(row.total)).fontWeight(.medium).monospacedDigit().fixedSize().padding(.leading, 10)
+                            AmountText(Money.format(row.total)).fontWeight(.medium).monospacedDigit().fixedSize().padding(.leading, 10)
                         }
                     }
                 }

@@ -12,6 +12,7 @@ struct JarEditor: View {
     @ViewState private var hasMonthly: Bool
     @ViewState private var monthly: String
     @ViewState private var accountID: UUID?
+    @ViewState private var bankID: UUID?
     @ViewState private var upiID: String
     @ViewState private var payee: String
     @ViewState private var color: String
@@ -24,6 +25,7 @@ struct JarEditor: View {
         _hasMonthly = ViewState(initialValue: jar?.monthly != nil)
         _monthly = ViewState(initialValue: jar?.monthly.map { Money.plain($0) } ?? "")
         _accountID = ViewState(initialValue: jar?.accountID)
+        _bankID = ViewState(initialValue: jar?.bankID)
         _upiID = ViewState(initialValue: jar?.upiID ?? "")
         _payee = ViewState(initialValue: jar?.payeeName ?? "")
         _color = ViewState(initialValue: jar?.color ?? Theme.jarColors[0].name)
@@ -32,6 +34,10 @@ struct JarEditor: View {
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedUPI: String { upiID.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var upiOK: Bool { trimmedUPI.isEmpty || UPI.isValidID(trimmedUPI) }
+    private var bankHint: String {
+        let past = jar.map { store.data.entries(for: $0.id).filter { $0.kind != .withdrawal }.count } ?? 0
+        return bankID == jar?.bankID || past == 0 ? "This jar's money counts in this account, and self transfers to the jar show it." : "Saving also updates the \(past) self transfer\(past == 1 ? "" : "s") already made to this jar."
+    }
     private var ready: Bool {
         !trimmedName.isEmpty && Money.parse(goal) != nil && (!hasMonthly || Money.parse(monthly) != nil) && upiOK
     }
@@ -58,12 +64,13 @@ struct JarEditor: View {
                 .frame(width: 100)
                 VStack(spacing: 16) {
                     Field(label: "Name") { TextBox(label: "Name", text: $name, prompt: "Goa trip") }
-                    Field(label: "Goal amount") { TextBox(label: "Goal amount", text: $goal, prompt: "₹60,000") }
+                    Field(label: "Goal amount") { AmountBox(label: "Goal amount", text: $goal, prompt: "₹60,000") }
                     Toggle("Save a fixed amount every month", isOn: $hasMonthly).frame(maxWidth: .infinity, alignment: .leading)
-                    if hasMonthly { Field(label: "Monthly amount") { TextBox(label: "Monthly amount", text: $monthly, prompt: "₹5,000") } }
+                    if hasMonthly { Field(label: "Monthly amount") { AmountBox(label: "Monthly amount", text: $monthly, prompt: "₹5,000") } }
                 }
             }
             Field(label: "Money usually comes from") { AccountChips(selection: $accountID) }
+            Field(label: "To account, where the money is kept", hint: bankHint) { AccountChips(selection: $bankID) }
             HStack(alignment: .top, spacing: 14) {
                 Field(label: "UPI ID to pay", hint: upiOK ? "Optional. Shows a QR code when you put money in." : "A UPI ID looks like name@bank.", isError: !upiOK) {
                     TextBox(label: "UPI ID", text: $upiID, prompt: "name@bank")
@@ -88,6 +95,7 @@ struct JarEditor: View {
         result.goal = goalAmount
         result.monthly = hasMonthly ? Money.parse(monthly) : nil
         result.accountID = accountID
+        result.bankID = bankID
         result.upiID = trimmedUPI.isEmpty ? nil : trimmedUPI
         let holder = payee.trimmingCharacters(in: .whitespacesAndNewlines)
         result.payeeName = holder.isEmpty ? nil : holder
@@ -140,8 +148,9 @@ struct PutMoneySheet: View {
                 JarPicture(level: Double(after) / Double(max(jar.goal, 1)), color: Theme.jar(jar.color)).frame(height: 180)
                 VStack(spacing: 2) {
                     Text(jar.name).font(.headline).lineLimit(1)
-                    Text(amount == nil ? "\(Money.format(after)) so far" : "\(Money.format(after)) after this").fontWeight(.medium).monospacedDigit()
-                    Text("of \(Money.format(jar.goal))").foregroundStyle(.secondary).monospacedDigit()
+                    AmountText(amount == nil ? "\(Money.format(after)) so far" : "\(Money.format(after)) after this").fontWeight(.medium).monospacedDigit()
+                    AmountText("of \(Money.format(jar.goal))").foregroundStyle(.secondary).monospacedDigit()
+                    if let bank = store.data.account(jar.bankID) { Text("Goes to \(bank.title)").font(.callout).foregroundStyle(.secondary).lineLimit(1).padding(.top, 4) }
                 }
             }
             .padding(24).frame(width: 220).frame(maxHeight: .infinity)
@@ -205,7 +214,7 @@ struct PutMoneySheet: View {
     private func payment(_ upi: String, _ amount: Paise) -> some View {
         VStack(spacing: 14) {
             VStack(spacing: 2) {
-                Text("Pay \(Money.format(amount))").font(.title2.weight(.bold))
+                AmountText("Pay \(Money.format(amount))").font(.title2.weight(.bold))
                 Text("to \(upi)").foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let qr = QRCode.image(for: UPI.link(id: upi, payee: jar.payeeName ?? jar.name, amount: amount, note: jar.name)) {
@@ -237,21 +246,29 @@ struct TakeOutSheet: View {
     @ViewState private var text = ""
     @ViewState private var date = Date()
     @ViewState private var note = ""
+    @ViewState private var accountID: UUID?
+
+    init(jar: Jar, available: Paise) {
+        self.jar = jar
+        self.available = available
+        _accountID = ViewState(initialValue: jar.accountID)
+    }
 
     private var amount: Paise? { Money.parse(text).flatMap { $0 <= available ? $0 : nil } }
     private var tooMuch: Bool { (Money.parse(text) ?? 0) > available }
 
     var body: some View {
-        SheetFrame(title: "Take out of \(jar.name)", width: 440,
+        SheetFrame(title: "Take out of \(jar.name)", width: 520,
                    buttons: SheetButtons(confirm: "Take out", disabled: amount == nil, cancel: { dismiss() }) {
                        guard let amount else { return }
-                       let entry = JarEntry(jarID: jar.id, amount: amount, kind: .withdrawal, date: date, note: note)
+                       let entry = JarEntry(jarID: jar.id, amount: amount, kind: .withdrawal, date: date, accountID: accountID, note: note)
                        if store.update({ $0.entries.append(entry) }) { dismiss() }
                    }) {
             VStack(alignment: .leading, spacing: 6) {
                 BigAmountField(text: $text)
                 Footnote(tooMuch ? "This jar only has \(Money.format(available))." : "\(Money.format(available)) in this jar", isError: tooMuch)
             }
+            Field(label: "Goes back to") { AccountChips(selection: $accountID) }
             HStack(alignment: .top, spacing: 14) {
                 Field(label: "Date") {
                     DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date).labelsHidden().controlSize(.large).frame(height: 36)

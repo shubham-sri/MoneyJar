@@ -128,7 +128,7 @@ public final class SyncServer {
         let helloData = try await connection.receiveFrame(limit: SyncConnection.helloLimit)
         guard let hello = try? JSONDecoder().decode(ClientHello.self, from: helloData) else { return }
         func refuse(_ why: ServerHello.Refusal) async throws { try await connection.sendFrame(JSONEncoder().encode(ServerHello(refusal: why))) }
-        guard hello.version == 1 else { return try await refuse(.newerVersion) }
+        guard hello.version == ClientHello.current else { return try await refuse(.newerVersion) }
 
         var peer: SyncPeer?
         if let token = hello.token {
@@ -162,7 +162,8 @@ public final class SyncServer {
             return try await connection.send(.wrongSecret(triesLeft: offer.triesLeft))
         }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)
-        let peer = SyncPeer(id: device, name: cleanName.isEmpty ? "iPhone" : String(cleanName), key: KeyDerivation.randomBytes(32))
+        let peer = SyncPeer(id: device, name: cleanName.isEmpty ? "iPhone" : String(cleanName), key: KeyDerivation.randomBytes(32),
+                            hiddenEMIs: .init(all: offer.hidesEMIs))
         guard host.connected(peer) else { return try await connection.send(.failed(.notSaved)) }
         // Used once.
         endOffer()
@@ -170,9 +171,11 @@ public final class SyncServer {
     }
 
     private func sync(_ connection: SyncConnection, digest: Data, peer: SyncPeer) async throws {
+        // Read each time, as the choice can change while the data is on its way.
+        var hidden: HiddenEMIs { host.state().peers.first { $0.id == peer.id }?.hiddenEMIs ?? .init() }
         if digest == host.snapshot().digest {
             host.checked(peer.id)
-            return try await connection.send(.upToDate)
+            return try await connection.send(.upToDate(hidden: hidden))
         }
         connection.limit(to: 60)
         try await connection.send(.sendYours)
@@ -182,7 +185,7 @@ public final class SyncServer {
         guard theirs.hasPlausibleTimes() else { return try await connection.send(.failed(.wrongClock)) }
         let merged = host.snapshot().merged(with: theirs)
         guard host.merged(merged, peer.id) else { return try await connection.send(.failed(.notSaved)) }
-        try await connection.send(.snapshot(merged))
+        try await connection.send(.answer(merged, hidden: hidden))
     }
 }
 

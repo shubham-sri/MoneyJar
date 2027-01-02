@@ -4,9 +4,11 @@ A Mac app for savings jars, income, household expenses and EMIs, with analytics 
 
 ## Install
 
-Download `MoneyJar.dmg` from the [1.4.0 release](https://github.com/shubham-sri/MoneyJar/releases/tag/v1.4.0), open it and drag MoneyJar into Applications. It needs macOS 14 or later on Apple silicon. To build `dist/MoneyJar.dmg` yourself, run `./scripts/package.sh` (needs only Apple's free Command Line Tools).
+Download `MoneyJar.dmg` from the [1.5.0 release](https://github.com/shubham-sri/MoneyJar/releases/tag/v1.5.0), open it and drag MoneyJar into Applications. It needs macOS 14 or later on Apple silicon. To build `dist/MoneyJar.dmg` yourself, run `./scripts/package.sh` (needs only Apple's free Command Line Tools).
 
-The app is signed locally, not notarised by Apple. If you copy the DMG to another Mac, macOS will block the first launch; allow it in System Settings, Privacy & Security.
+The app isn't notarised by Apple, so macOS blocks it the first time you open it. Go to System Settings, Privacy & Security, scroll down and click Open Anyway.
+
+For your phone, see [Android app](#android-app) or [iPhone app](#iphone-app).
 
 ## iPhone app
 
@@ -42,9 +44,11 @@ Backups and analytics are only on the Mac.
 
 The same app for Android 10 or later, in `android`. It works on its own and syncs with the Mac exactly as the iPhone does, so everything under "How syncing works" applies to it too. A Mac can have several phones connected, iPhones and Android phones together.
 
-**Install it:** run `./scripts/package-android.sh`, which builds `dist/MoneyJar-Android.apk`. It needs JDK 17 or later and the Android SDK (`ANDROID_HOME`, or `~/Library/Android/sdk`). Copy the APK to the phone, open it and allow installing from that app. Or turn on USB debugging, connect the phone and run `adb install -r dist/MoneyJar-Android.apk`.
+**Install it:** on the phone, download `MoneyJar-Android.apk` from the [latest release](https://github.com/shubham-sri/MoneyJar/releases/latest), open it and allow installing from that app.
 
-The APK is signed with the debug key of the computer that built it (`~/.android/debug.keystore`). Android only installs an update signed with the same key, so build updates on the same computer, or keep that file.
+**Build it yourself:** run `./scripts/package-android.sh`, which builds `dist/MoneyJar-Android.apk`. It needs JDK 17 or later and the Android SDK (`ANDROID_HOME`, or `~/Library/Android/sdk`). Copy the APK to the phone, open it and allow installing from that app. Or turn on USB debugging, connect the phone and run `adb install -r dist/MoneyJar-Android.apk`.
+
+An APK you build is signed with the debug key of the computer that built it (`~/.android/debug.keystore`). Android only installs an update signed with the same key, so build updates on the same computer, or keep that file. For the same reason, your own build can't replace a downloaded one, or the other way round, unless both use the same key.
 
 **Connect it:** on the Mac, choose Phone in the sidebar, then Connect a phone. On the Android phone, open Settings, tap Connect to your Mac, scan the QR code and type the password or key. If Android asks to find nearby devices, allow it.
 
